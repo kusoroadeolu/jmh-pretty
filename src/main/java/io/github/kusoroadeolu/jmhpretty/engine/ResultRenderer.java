@@ -256,7 +256,6 @@ public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
         return RenderTheme.DIM.italic().on(s);
     }
 
-    //TODO open issue for clique to add config options (for clique) to align divider titles (LEFT, RIGHT, CENTER) similar to frame
     //Though for now this looks alright
     static String buildFooter() {
        return Clique.divider(30).title("[blue]Generated with JMHPretty").get();

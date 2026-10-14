@@ -59,7 +59,7 @@ Each benchmark is rendered as its own framed table, titled with the benchmark na
 3. `Score`
 4. `Error` (`±`, or `NaN` if JMH didn't report one).
 5. Percentile columns: **only for `SAMPLE`/`ALL` mode**.
-6. `Unit` (raw JMH score unit, e.g. `ops/s`, `ns/op`).
+6. `Unit` (raw JMH score unit, e.g. `ops/s`, `ns/op`, `#`).
 
 A legend line above the tables shows what the "best" and "worst" colors mean (fastest/best vs. slowest/worst), themed via [Nord](https://www.nordtheme.com/).
 

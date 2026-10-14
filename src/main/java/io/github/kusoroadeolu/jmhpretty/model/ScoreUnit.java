@@ -6,7 +6,8 @@ public record ScoreUnit(Kind kind, String raw) {
 
     public enum Kind {
         LATENCY,
-        THROUGHPUT
+        THROUGHPUT,
+        NONE
     }
 
     public static ScoreUnit parse(String jmhUnit) {
