@@ -43,7 +43,7 @@ java -jar target/jmh-pretty.jar results.json --counters --compare-by impl
 - `<path-to-jmh-results.json>`: required. Can be relative or absolute; relative paths are resolved against the current working directory.
 - `--verbose` / `-v`: optional. Expands the percentile columns shown for `SAMPLE`/`ALL` mode benchmarks.
 - `--counters` / `-c`: optional. Adds a second table per benchmark with profiler metrics (such as those from `-prof gc`) and other counters.
-- `--compare-by <a>[,<b>...]`: optional. The `@Param` names to compare rows by, in any letter case. By default, params with non-numeric values are used.
+- `--compare-by <a>[,<b>...]`: optional. The `@Param` names to compare rows by, in any letter case. By default, params with non-numeric values are used. Use `method` to compare the benchmark methods of a class with each other.
 - `--help` / `-h`: prints the options.
 
 If the table borders show up as `?`, your terminal is not using UTF-8. Run it with `java -Dstdout.encoding=UTF-8 -jar ...`.
@@ -52,7 +52,7 @@ If the path points to a directory instead of a file, `jmhpretty` exits with an e
 
 ## Output
 
-Each benchmark is rendered as its own framed table, titled with the benchmark name. A benchmark run in several modes gets one table per mode, with the mode added to the title. Columns, in order:
+Each benchmark is rendered as its own framed table, titled with the benchmark name. A benchmark run in several modes gets one table per mode, with the mode added to the title. When the methods of a class have one result each, they share one table, so they can be compared. Columns, in order:
 
 1. One column per `@Param` key (union of all param keys seen for that benchmark, in first-encountered order).
 2. `Metric`: **only for `@Group` and `@AuxCounters` benchmarks**, naming the group role or counter (e.g. `readerEmpty`, `hits`). JMH's JSON does not say which of the two it is.

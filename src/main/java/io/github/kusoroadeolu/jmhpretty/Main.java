@@ -16,7 +16,8 @@ public class Main {
             Options:
               -v, --verbose                 show every percentile (sample mode only)
               -c, --counters                also show profiler metrics and other counters
-                  --compare-by <a>[,<b>...] compare rows by these @Param names
+                  --compare-by <a>[,<b>...] compare rows by these @Param names;
+                                            "method" compares the methods of a class
               -h, --help                    show this help
             """;
 

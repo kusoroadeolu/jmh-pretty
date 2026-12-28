@@ -48,7 +48,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         System.out.println(FOOTER);
     }
 
-    public String buildOutput(ParsedRun run, TableType tableType, boolean appendFrame) {
+    public String buildOutput(ParsedRun parsedRun, TableType tableType, boolean appendFrame) {
+        ParsedRun run = MethodComparison.apply(parsedRun, compareBy);
         StringBuilder sb = new StringBuilder();
 
         sb.append("%s = %s, %s = %s, %s = %s".formatted(

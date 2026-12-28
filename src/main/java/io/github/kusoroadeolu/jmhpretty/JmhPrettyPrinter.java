@@ -1,6 +1,7 @@
 package io.github.kusoroadeolu.jmhpretty;
 
 import io.github.kusoroadeolu.clique.configuration.TableType;
+import io.github.kusoroadeolu.jmhpretty.engine.MethodComparison;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
 import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
@@ -73,11 +74,12 @@ public class JmhPrettyPrinter {
     private void warnAboutUnknownCompareKeys(ParsedRun run) {
         Set<String> known = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         run.groups().forEach(g -> known.addAll(g.paramKeys()));
+        known.add(MethodComparison.METHOD_KEY);
 
         for (String key : builder.compareBy()) {
             if (known.contains(key)) continue;
             System.err.println("Warning: no @Param named '" + key + "' to compare by. "
-                    + (known.isEmpty() ? "These results have no params." : "Available: " + String.join(", ", known)));
+                    + "Available: " + String.join(", ", known));
         }
     }
 }
