@@ -3,6 +3,8 @@ package io.github.kusoroadeolu.jmhpretty;
 import io.github.kusoroadeolu.clique.Clique;
 import io.github.kusoroadeolu.clique.configuration.TableType;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
+import io.github.kusoroadeolu.jmhpretty.engine.SettingsCheck;
+import io.github.kusoroadeolu.jmhpretty.mapper.RawResultMapper;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
 import io.github.kusoroadeolu.jmhpretty.model.Percentile;
 import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
@@ -13,9 +15,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -75,6 +80,30 @@ class SweepTest {
         String output = render(dir.toString(), null);
         assertRow(output, "Rendezvous", "after", "* 20.000 ± 0.100");
         assertRow(output, "before", "10.000 ± 0.100");
+    }
+
+    @Test
+    void beforeAndAfterAreComparedPerImplementation() throws IOException {
+        save("a-before", entry("thrpt", 1, "Rendezvous", 10, 0.1, 0), entry("thrpt", 1, "Treiber", 13, 0.1, 0));
+        save("b-after", entry("thrpt", 1, "Rendezvous", 12, 0.1, 0), entry("thrpt", 1, "Treiber", 9, 0.1, 0));
+        String output = render(dir.toString(), null);
+        assertRow(output, "Type", "a-before", "b-after");
+        assertRow(output, "Rendezvous", "10.000 ± 0.100", "* 12.000 ± 0.100");
+        assertRow(output, "Treiber", "* 13.000 ± 0.100", "9.000 ± 0.100");
+    }
+
+    @Test
+    void reportsSettingsThatDifferBetweenFiles() throws IOException {
+        String quick = entry("thrpt", 4, "X", 10, 0.1, 0).replace("\"threads\"", "\"forks\": 1, \"threads\"");
+        String full = entry("thrpt", 1, "X", 10, 0.1, 0).replace("\"threads\"", "\"forks\": 5, \"threads\"");
+
+        SequencedMap<String, ParsedRun> runs = new LinkedHashMap<>();
+        runs.put("one", RawResultMapper.parse(new StringReader("[" + full + "]")));
+        runs.put("two", RawResultMapper.parse(new StringReader("[" + full + "]")));
+        assertEquals(List.of(), SettingsCheck.differences(runs));
+
+        runs.put("four", RawResultMapper.parse(new StringReader("[" + quick + "]")));
+        assertEquals(List.of("forks: 5 (one, two), 1 (four)"), SettingsCheck.differences(runs));
     }
 
     @Test

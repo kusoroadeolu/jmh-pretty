@@ -43,6 +43,17 @@ public final class RawResultMapper {
     /** Scores are only comparable when all three match, so these decide which results share a table. */
     private record GroupKey(String benchmarkName, Mode mode, String scoreUnit) {}
 
+    /** JMH field -> the name to show for it. Only settings that affect how far a score can be trusted. */
+    private static final Map<String, String> SETTINGS = new LinkedHashMap<>();
+    static {
+        SETTINGS.put("forks", "forks");
+        SETTINGS.put("warmupIterations", "warmup iterations");
+        SETTINGS.put("warmupTime", "warmup time");
+        SETTINGS.put("measurementIterations", "measurement iterations");
+        SETTINGS.put("measurementTime", "measurement time");
+        SETTINGS.put("jdkVersion", "JDK version");
+    }
+
     private RawResultMapper() {}
 
     public static ParsedRun parse(Reader jsonReader) throws IOException {
@@ -82,7 +93,7 @@ public final class RawResultMapper {
             }
 
             BenchmarkVariantResult variant = new BenchmarkVariantResult(
-                    params, mode, optionalInt(obj, THREADS, 1), score, error, scoreUnit, percentiles, roles, counters
+                    params, mode, optionalInt(obj, THREADS, 1), parseSettings(obj), score, error, scoreUnit, percentiles, roles, counters
             );
 
             GroupKey groupKey = new GroupKey(benchmarkName, mode, scoreUnit.raw());
@@ -98,6 +109,15 @@ public final class RawResultMapper {
         variantsByGroup.forEach((key, variants) ->
                 groups.add(new BenchmarkGroup(key.benchmarkName(), paramKeysByGroup.get(key), variants)));
         return new ParsedRun(groups);
+    }
+
+    private static Map<String, String> parseSettings(JsonObject obj) {
+        Map<String, String> out = new LinkedHashMap<>();
+        SETTINGS.forEach((field, name) -> {
+            JsonElement el = obj.get(field);
+            if (el != null && !el.isJsonNull()) out.put(name, el.getAsString());
+        });
+        return out;
     }
 
     private static Map<String, String> parseParams(JsonObject paramsObj) {

@@ -121,7 +121,7 @@ class MisleadingResultsTest {
         ScoreUnit unit = ScoreUnit.parse("ns/op");
         PercentileSet percentiles = PercentileSet.degenerate(score);
         GroupRole counter = new GroupRole("instructions", score, 1.0, ScoreUnit.parse("#/op"), percentiles);
-        return new BenchmarkVariantResult(Map.of("impl", impl, "size", size), Mode.AVGT, 1, score, 1.0, unit,
+        return new BenchmarkVariantResult(Map.of("impl", impl, "size", size), Mode.AVGT, 1, Map.of(), score, 1.0, unit,
                 percentiles, List.of(), List.of(counter));
     }
 

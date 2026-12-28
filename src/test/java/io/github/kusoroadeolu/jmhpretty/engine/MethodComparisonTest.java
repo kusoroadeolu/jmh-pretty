@@ -46,7 +46,7 @@ class MethodComparisonTest {
 
     @Test
     void differentUnitsAreNeverMerged() {
-        BenchmarkVariantResult perSecond = new BenchmarkVariantResult(Map.of(), Mode.THRPT, 1, 5, 1.0,
+        BenchmarkVariantResult perSecond = new BenchmarkVariantResult(Map.of(), Mode.THRPT, 1, Map.of(), 5, 1.0,
                 ScoreUnit.parse("ops/s"), PercentileSet.degenerate(5), List.of(), List.of());
         ParsedRun run = run(group("b.P.a", result(10)), group("b.P.b", perSecond));
         assertEquals(List.of("b.P.a", "b.P.b"), names(MethodComparison.apply(run, Set.of("method"))));
@@ -76,7 +76,7 @@ class MethodComparisonTest {
 
     private static BenchmarkVariantResult result(double score, String... param) {
         Map<String, String> params = param.length == 0 ? Map.of() : Map.of(param[0], param[1]);
-        return new BenchmarkVariantResult(params, Mode.AVGT, 1, score, 0.1, ScoreUnit.parse("ns/op"),
+        return new BenchmarkVariantResult(params, Mode.AVGT, 1, Map.of(), score, 0.1, ScoreUnit.parse("ns/op"),
                 PercentileSet.degenerate(score), List.of(), List.of());
     }
 }

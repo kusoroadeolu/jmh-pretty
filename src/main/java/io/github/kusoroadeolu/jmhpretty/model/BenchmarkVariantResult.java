@@ -7,6 +7,7 @@ public record BenchmarkVariantResult(
         Map<String, String> params,   // never null; {} when no @Param
         Mode mode,
         int threads,
+        Map<String, String> settings, // how it was measured (forks, iterations, JDK), by readable name
         double score,
         Double error,                 // null on "NaN" or absent field
         ScoreUnit scoreUnit,
@@ -19,6 +20,6 @@ public record BenchmarkVariantResult(
     }
 
     public BenchmarkVariantResult withParams(Map<String, String> newParams) {
-        return new BenchmarkVariantResult(newParams, mode, threads, score, error, scoreUnit, percentiles, roles, counters);
+        return new BenchmarkVariantResult(newParams, mode, threads, settings, score, error, scoreUnit, percentiles, roles, counters);
     }
 }

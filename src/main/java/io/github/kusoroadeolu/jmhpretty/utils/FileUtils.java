@@ -2,6 +2,7 @@ package io.github.kusoroadeolu.jmhpretty.utils;
 
 import com.google.gson.JsonParseException;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultMerger;
+import io.github.kusoroadeolu.jmhpretty.engine.SettingsCheck;
 import io.github.kusoroadeolu.jmhpretty.mapper.RawResultMapper;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
 
@@ -58,6 +59,9 @@ public final class FileUtils {
 
         SequencedMap<String, ParsedRun> byName = new LinkedHashMap<>();
         runs.forEach((path, run) -> byName.put(displayName(path, runs.keySet()), run));
+        for (String difference : SettingsCheck.differences(byName)) {
+            System.err.println("Warning: these files were measured differently. " + difference);
+        }
         return ResultMerger.merge(byName);
     }
 

@@ -130,7 +130,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             String owner = beforeLastDot(g.benchmarkName());
             String simple = afterLastDot(owner);
             if (owner.isEmpty() || fullNames.get(simple).size() > 1) return g;
-            return new BenchmarkGroup(simple + "." + afterLastDot(g.benchmarkName()), g.paramKeys(), g.variants());
+            return new BenchmarkGroup(simple + "." + afterLastDot(g.benchmarkName()), g.paramKeys(), g.variants(), g.fileKey());
         }).toList());
     }
 
@@ -163,6 +163,9 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
         List<String> axis = new ArrayList<>();
         for (String k : keys) if (compareBy.stream().anyMatch(k::equalsIgnoreCase)) axis.add(k);
+
+        // The same results in two files: the question is what changed for each implementation, not which one wins.
+        if (axis.isEmpty() && group.fileKey() != null) axis.add(group.fileKey());
 
         if (axis.isEmpty()) {
             for (String k : keys) {
