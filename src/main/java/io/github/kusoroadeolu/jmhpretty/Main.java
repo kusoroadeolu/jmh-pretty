@@ -1,6 +1,7 @@
 package io.github.kusoroadeolu.jmhpretty;
 
 import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
+import io.github.kusoroadeolu.jmhpretty.utils.ParseFailedException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,7 +64,12 @@ public class Main {
         if (verbose) builder.verbose();
         if (counters) builder.showCounters();
         if (!compareBy.isEmpty()) builder.compareBy(compareBy.toArray(String[]::new));
-        builder.build().print(p.toString());
+        try {
+            builder.build().print(p.toString());
+        } catch (ParseFailedException e) {
+            System.err.println("Error: " + e.getMessage());
+            System.exit(1);
+        }
     }
 
     static void printUsageAndExit() {

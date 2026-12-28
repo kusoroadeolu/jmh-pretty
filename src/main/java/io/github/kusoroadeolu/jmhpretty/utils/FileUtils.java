@@ -1,5 +1,6 @@
 package io.github.kusoroadeolu.jmhpretty.utils;
 
+import com.google.gson.JsonParseException;
 import io.github.kusoroadeolu.jmhpretty.mapper.RawResultMapper;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
 
@@ -19,9 +20,12 @@ public final class FileUtils {
         try (Reader reader = new FileReader(filePath)) {
             return RawResultMapper.parse(reader);
         } catch (IOException e) {
-            throw new ParseFailedException("Failed to read file: %s. Error: %s%n".formatted(filePath, e.getMessage()));
-        } catch (IllegalArgumentException e) {
-            throw new ParseFailedException("Failed to parse JMH JSON: " + e.getMessage());
+            throw new ParseFailedException("Could not read %s: %s".formatted(filePath, e.getMessage()));
+        } catch (JsonParseException e) {
+            throw new ParseFailedException("%s is not valid JSON. It may be cut off, or not a JMH '-rf json' file.".formatted(filePath));
+        } catch (IllegalArgumentException | IllegalStateException | ClassCastException | UnsupportedOperationException e) {
+            // Gson throws the last three when a field holds a different type than expected.
+            throw new ParseFailedException("%s does not look like JMH '-rf json' output: %s".formatted(filePath, e.getMessage()));
         }
     }
 }

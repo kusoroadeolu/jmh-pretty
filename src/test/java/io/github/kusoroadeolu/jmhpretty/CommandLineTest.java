@@ -1,9 +1,13 @@
 package io.github.kusoroadeolu.jmhpretty;
 
 import io.github.kusoroadeolu.clique.Clique;
+import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
+import io.github.kusoroadeolu.jmhpretty.utils.ParseFailedException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -64,6 +68,14 @@ class CommandLineTest {
         Output output = run(results("[]"));
         assertEquals("", output.out());
         assertTrue(output.err().contains("No benchmark results"), output.err());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{}", "[1]", "[{\"benchmark\":", "Benchmark Mode Cnt", "[{\"benchmark\": \"b.A\", \"mode\": \"avgt\", \"params\": 5}]"})
+    void brokenFilesGiveAReadableError(String content) throws IOException {
+        String file = results(content);
+        ParseFailedException e = assertThrows(ParseFailedException.class, () -> FileUtils.readJmhJson(file));
+        assertTrue(e.getMessage().contains(file), e.getMessage());
     }
 
     private String results(String json) throws IOException {
