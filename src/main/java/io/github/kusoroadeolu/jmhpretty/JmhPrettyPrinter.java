@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 public class JmhPrettyPrinter {
     private final ResultRenderer builder;
@@ -25,7 +26,11 @@ public class JmhPrettyPrinter {
     public void print(String filePath) {
         Objects.requireNonNull(filePath);
         ParsedRun run = FileUtils.readJmhJson(filePath);
-        clearScreen();
+        if (run.groups().isEmpty()) {
+            System.err.println("No benchmark results in " + filePath);
+            return;
+        }
+        warnAboutUnknownCompareKeys(run);
         builder.renderOutput(run, TableType.COMPACT, true);
     }
 
@@ -65,8 +70,14 @@ public class JmhPrettyPrinter {
         }
     }
 
-    private static void clearScreen() {
-        System.out.print("\033[2J\033[H");
-        System.out.flush();
+    private void warnAboutUnknownCompareKeys(ParsedRun run) {
+        Set<String> known = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        run.groups().forEach(g -> known.addAll(g.paramKeys()));
+
+        for (String key : builder.compareBy()) {
+            if (known.contains(key)) continue;
+            System.err.println("Warning: no @Param named '" + key + "' to compare by. "
+                    + (known.isEmpty() ? "These results have no params." : "Available: " + String.join(", ", known)));
+        }
     }
 }

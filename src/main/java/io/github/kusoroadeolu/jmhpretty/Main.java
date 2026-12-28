@@ -9,6 +9,16 @@ import java.util.Set;
 
 
 public class Main {
+    private static final String USAGE = """
+            Usage: java -jar jmh-pretty.jar <path-to-jmh-results.json> [options]
+
+            Options:
+              -v, --verbose                 show every percentile (sample mode only)
+              -c, --counters                also show profiler metrics and other counters
+                  --compare-by <a>[,<b>...] compare rows by these @Param names
+              -h, --help                    show this help
+            """;
+
     public static void main(String[] args) {
         if (args.length == 0) printUsageAndExit();
 
@@ -20,16 +30,21 @@ public class Main {
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             switch (arg) {
+                case "--help", "-h" -> {
+                    System.out.print(USAGE);
+                    return;
+                }
                 case "--verbose", "-v" -> verbose = true;
                 case "--counters", "-c" -> counters = true;
                 case "--compare-by" -> {
-                    if (++i >= args.length) printUsageAndExit();
+                    if (++i >= args.length) printErrorAndExit("--compare-by needs at least one @Param name");
                     for (String key : args[i].split(",")) {
                         if (!key.isBlank()) compareBy.add(key.trim());
                     }
                 }
                 default -> {
-                    if (arg.startsWith("-") || filePath != null) printUsageAndExit();
+                    if (arg.startsWith("-")) printErrorAndExit("unknown option " + arg);
+                    if (filePath != null) printErrorAndExit("expected one file, got " + filePath + " and " + arg);
                     filePath = arg;
                 }
             }
@@ -52,7 +67,12 @@ public class Main {
     }
 
     static void printUsageAndExit() {
-        System.err.println("Usage: jmhpretty <path-to-jmh-results.json> [--verbose|-v] [--counters|-c] [--compare-by <param>[,<param>...]]");
+        System.err.print(USAGE);
         System.exit(1);
+    }
+
+    static void printErrorAndExit(String message) {
+        System.err.println("Error: " + message);
+        printUsageAndExit();
     }
 }

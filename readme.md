@@ -5,11 +5,11 @@ A CLI tool that turns raw [JMH](https://openjdk.org/projects/code-tools/jmh/) `-
 ## Features
 
 - Renders normal benchmarks and `@Group` benchmarks with different, purpose-built layouts.
-- Relative color-coding per benchmark group: best result and worst result computed independently for each param combination.
+- Relative color-coding: rows are compared only when their numeric params (such as size) match.
 - Mode-aware: percentile columns (`p99`, `p99.9`, `p99.99`, `max`) are only shown for `SAMPLE` / `ALL` modes, since they're meaningless for `THRPT`, `AVGT`, and `SS`.
 - `--verbose` mode expands percentiles to the full set: `p00, p50, p90, p95, p99, p99.9, p99.99, p99.999, p99.9999, max`.
 - For `@Group` benchmarks, each role gets its own row (colored relative to other variants of that same role), followed by a dimmed/italicized `overall` row with JMH's score for the whole group.
-- Clears the screen and prints a legend before rendering, so color meaning is always visible.
+- Prints a legend before the tables, so color meaning is always visible.
 
 ## Requirements
 
@@ -25,28 +25,28 @@ A CLI tool that turns raw [JMH](https://openjdk.org/projects/code-tools/jmh/) `-
 > Maven is required
 
 ```bash
-git clone https://github.com/kusoroadeolu/jmhpretty.git
-cd jmhpretty
+git clone https://github.com/kusoroadeolu/jmh-pretty.git
+cd jmh-pretty
 mvn clean package
 ```
 
-This produces a runnable jar.
+This produces a runnable jar at `target/jmh-pretty.jar`.
 
 ## Usage
 
 ```bash
-jmhpretty <path-to-jmh-results.json> [--verbose | -v]
-```
-
-Or, running the jar directly:
-
-```bash
-java -jar jmhpretty.jar results.json
-java -jar jmhpretty.jar results.json --verbose
+java -jar target/jmh-pretty.jar results.json
+java -jar target/jmh-pretty.jar results.json --verbose
+java -jar target/jmh-pretty.jar results.json --counters --compare-by impl
 ```
 
 - `<path-to-jmh-results.json>`: required. Can be relative or absolute; relative paths are resolved against the current working directory.
 - `--verbose` / `-v`: optional. Expands the percentile columns shown for `SAMPLE`/`ALL` mode benchmarks.
+- `--counters` / `-c`: optional. Adds a second table per benchmark with profiler metrics (such as those from `-prof gc`) and other counters.
+- `--compare-by <a>[,<b>...]`: optional. The `@Param` names to compare rows by, in any letter case. By default, params with non-numeric values are used.
+- `--help` / `-h`: prints the options.
+
+If the table borders show up as `?`, your terminal is not using UTF-8. Run it with `java -Dstdout.encoding=UTF-8 -jar ...`.
 
 If the path points to a directory instead of a file, `jmhpretty` exits with an error rather than guessing.
 
@@ -56,21 +56,22 @@ Each benchmark is rendered as its own framed table, titled with the benchmark na
 
 1. One column per `@Param` key (union of all param keys seen for that benchmark, in first-encountered order).
 2. `Metric`: **only for `@Group` and `@AuxCounters` benchmarks**, naming the group role or counter (e.g. `readerEmpty`, `hits`). JMH's JSON does not say which of the two it is.
-3. `Score`
-4. `Error` (`±`, or `NaN` if JMH didn't report one).
-5. Percentile columns: **only for `SAMPLE`/`ALL` mode**.
-6. `Unit` (raw JMH score unit, e.g. `ops/s`, `ns/op`, `#`).
+3. `Score`, with JMH's unit in the header and the error after `±` (`NaN` if JMH didn't report one).
+4. `vs best`: how much slower the row is than the best row it is compared with. When only numeric params vary, this is `vs first` instead.
+5. `alloc`: bytes allocated per operation, **only when run with `-prof gc`**.
+6. Percentile columns: **only for `SAMPLE`/`ALL` mode**.
 
-A legend line above the tables shows what the "best" and "worst" colors mean (fastest/best vs. slowest/worst), themed via [Nord](https://www.nordtheme.com/).
+A legend line above the tables shows what the colors mean. They are themed via [Nord](https://www.nordtheme.com/).
 
 ### Color coding
 
-For any benchmark with 2+ variants, `jmhpretty` computes a best/worst index per group of scores (scoped per `@Group` role where applicable):
+Rows are compared when they differ in a non-numeric param (such as `impl`) and share the same numeric params (such as `size`). `@Group` roles are compared with the same role only. If only numeric params vary, nothing is colored, because a bigger input being slower is not a ranking.
 
 | Verdict | Meaning                                       |
 |---|-----------------------------------------------|
-| **Best** | The best scores in its comparison set         |
-| **Worst** | The single worst scores in its comparison set |
+| **Best** (green) | The best score in its comparison set |
+| **Tied** (yellow, `≈`) | Within the error of the best score, so not clearly different |
+| **Worst** (red) | The worst score, and any score within its error |
 | Neutral | Everything else (unstyled)                    |
 
 Direction (higher-is-better vs. lower-is-better) is derived from the score unit (`ops/*` = throughput = higher is better; `*/op` = latency = lower is better), so every mode is ranked in the right direction.

@@ -98,7 +98,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         List<BenchmarkVariantResult> variants = group.variants();
 
         List<String> axis = new ArrayList<>();
-        for (String k : keys) if (compareBy.contains(k)) axis.add(k);
+        for (String k : keys) if (compareBy.stream().anyMatch(k::equalsIgnoreCase)) axis.add(k);
 
         if (axis.isEmpty()) {
             for (String k : keys) {
@@ -267,7 +267,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
     private static String paramCell(BenchmarkVariantResult v, String key, boolean show, boolean italic) {
         if (!show) return "";
-        String s = v.params().getOrDefault(key, "");
+        // Clique reads "[red]" as a style tag, so a param value that contains brackets has to be escaped.
+        String s = v.params().getOrDefault(key, "").replace("[", "\\[");
         return italic ? italicize(s) : s;
     }
 
@@ -287,8 +288,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         double f = kind == ScoreUnit.Kind.THROUGHPUT ? score / baseline : baseline / score; // > 1 = faster than first row
         if (Math.abs(f - 1) < 0.005) return dim("1.00x");
         return dim(f > 1
-                ? String.format(Locale.ROOT, "+%.2fx", f)
-                : String.format(Locale.ROOT, "-%.2fx", 1 / f));
+                ? String.format(Locale.ROOT, "%.2fx faster", f)
+                : String.format(Locale.ROOT, "%.2fx slower", 1 / f));
     }
 
     String formatRatio(Analysis analysis, int pos) {
@@ -462,7 +463,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
     }
 
     static List<String> createPercentileHeaders(boolean verbose) {
-        if (verbose) return List.of("p00", "p50", "p90", "p95", "p99", "p99.9", "p99.99", "p99.999", "max");
+        if (verbose) return List.of("p00", "p50", "p90", "p95", "p99", "p99.9", "p99.99", "p99.999", "p99.9999", "max");
         return List.of("p50", "p99", "p99.9", "p99.99", "max");
     }
 
