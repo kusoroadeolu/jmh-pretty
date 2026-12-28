@@ -8,15 +8,4 @@ public record PercentileSet(
     public static PercentileSet degenerate(double score) {
         return new PercentileSet(score, score, score, score, score, score, score, score, score, score);
     }
-
-    public double[] toVerboseArray() {
-        return new double[]{
-                p00(), p50(), p90(), p95(), p99(),
-                p99_9(), p99_99(), p99_999(), p99_9999(), p100()
-        };
-    }
-
-    public double[] toDefaultArray() {
-        return new double[]{p50(), p99(), p99_9() ,p99_99(), p100()};
-    }
 }

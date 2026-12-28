@@ -1,21 +1,25 @@
 package io.github.kusoroadeolu.jmhpretty;
 
-import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
+import io.github.kusoroadeolu.jmhpretty.model.Percentile;
 import io.github.kusoroadeolu.jmhpretty.utils.ParseFailedException;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 
 public class Main {
     private static final String USAGE = """
-            Usage: java -jar jmh-pretty.jar <path-to-jmh-results.json> [options]
+            Usage: java -jar jmh-pretty.jar <results>... [options]
+
+            <results> is a JMH json file, a folder of them, or a pattern such as jmh-*.json.
+            Several files are joined, so runs with different thread counts share a table.
 
             Options:
               -v, --verbose                 show every percentile (sample mode only)
               -c, --counters                also show profiler metrics and other counters
+                  --metric <percentile>     show one percentile, such as p99 (sample mode only)
                   --compare-by <a>[,<b>...] compare rows by these @Param names;
                                             "method" compares the methods of a class
               -m, --markdown                print Markdown tables, for example for a readme
@@ -25,7 +29,8 @@ public class Main {
     public static void main(String[] args) {
         if (args.length == 0) printUsageAndExit();
 
-        String filePath = null;
+        List<String> inputs = new ArrayList<>();
+        Percentile metric = null;
         boolean verbose = false;
         boolean counters = false;
         boolean markdown = false;
@@ -41,6 +46,14 @@ public class Main {
                 case "--verbose", "-v" -> verbose = true;
                 case "--counters", "-c" -> counters = true;
                 case "--markdown", "-m" -> markdown = true;
+                case "--metric" -> {
+                    if (++i >= args.length) printErrorAndExit("--metric needs a percentile, such as p99");
+                    try {
+                        metric = Percentile.fromLabel(args[i]);
+                    } catch (IllegalArgumentException e) {
+                        printErrorAndExit(e.getMessage());
+                    }
+                }
                 case "--compare-by" -> {
                     if (++i >= args.length) printErrorAndExit("--compare-by needs at least one @Param name");
                     for (String key : args[i].split(",")) {
@@ -49,28 +62,21 @@ public class Main {
                 }
                 default -> {
                     if (arg.startsWith("-")) printErrorAndExit("unknown option " + arg);
-                    if (filePath != null) printErrorAndExit("expected one file, got " + filePath + " and " + arg);
-                    filePath = arg;
+                    if (!arg.isBlank()) inputs.add(arg);
                 }
             }
         }
 
-        if (filePath == null || filePath.isBlank()) printUsageAndExit();
-
-        Path p = FileUtils.toPath(filePath);
-
-        if (!Files.isRegularFile(p)) {
-            System.err.println("Error: not a valid file path: " + p);
-            System.exit(1);
-        }
+        if (inputs.isEmpty()) printUsageAndExit();
 
         JmhPrettyPrinter.Builder builder = JmhPrettyPrinter.builder();
         if (verbose) builder.verbose();
         if (counters) builder.showCounters();
         if (markdown) builder.markdown();
+        if (metric != null) builder.metric(metric);
         if (!compareBy.isEmpty()) builder.compareBy(compareBy.toArray(String[]::new));
         try {
-            builder.build().print(p.toString());
+            builder.build().print(inputs);
         } catch (ParseFailedException e) {
             System.err.println("Error: " + e.getMessage());
             System.exit(1);

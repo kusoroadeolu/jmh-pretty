@@ -26,19 +26,30 @@ class ColorEngineTest {
     @Test
     void ranksNothingWhenTheBestScoreHasNoError() {
         var a = ColorEngine.analyze(List.of(100.0, 300.0), Arrays.asList(null, 1.0), Kind.LATENCY);
-        assertEquals(List.of(UNKNOWN, UNKNOWN), a.verdicts());
-        assertEquals(List.of(1.0, 3.0), a.ratios());
+        assertEquals(List.of(NEUTRAL, NEUTRAL), a.verdicts());
     }
 
     @Test
     void oneMissingErrorDoesNotBlockTheOtherRows() {
         var a = ColorEngine.analyze(List.of(100.0, 900.0, 300.0), Arrays.asList(1.0, null, 1.0), Kind.LATENCY);
-        assertEquals(List.of(BEST, UNKNOWN, WORST), a.verdicts());
+        assertEquals(List.of(BEST, NEUTRAL, WORST), a.verdicts());
     }
 
     @Test
     void valuesThatNeverCarryAnErrorAreStillRanked() {
         var a = ColorEngine.analyze(List.of(100.0, 300.0), null, Kind.LATENCY);
         assertEquals(List.of(BEST, WORST), a.verdicts());
+    }
+
+    @Test
+    void valuesWithoutErrorsTieWhenLessThanTenPercentApart() {
+        assertEquals(List.of(TIED, TIED), ColorEngine.analyze(List.of(36.0, 37.0), null, Kind.LATENCY).verdicts());
+        assertEquals(List.of(BEST, WORST), ColorEngine.analyze(List.of(100.0, 110.0), null, Kind.LATENCY).verdicts());
+    }
+
+    @Test
+    void aSingleRankableRowIsNotATie() {
+        var a = ColorEngine.analyze(List.of(100.0, 300.0), Arrays.asList(1.0, null), Kind.LATENCY);
+        assertEquals(List.of(NEUTRAL, NEUTRAL), a.verdicts());
     }
 }

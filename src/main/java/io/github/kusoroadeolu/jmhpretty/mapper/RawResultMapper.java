@@ -27,6 +27,7 @@ public final class RawResultMapper {
     private static final String MODE = "mode";
     private static final String BENCHMARK = "benchmark";
     private static final String PARAMS = "params";
+    private static final String THREADS = "threads";
     private static final String PRIMARY_METRIC = "primaryMetric";
     private static final String SCORE = "score";
     private static final String SCORE_ERROR = "scoreError";
@@ -81,7 +82,7 @@ public final class RawResultMapper {
             }
 
             BenchmarkVariantResult variant = new BenchmarkVariantResult(
-                    params, mode, score, error, scoreUnit, percentiles, roles, counters
+                    params, mode, optionalInt(obj, THREADS, 1), score, error, scoreUnit, percentiles, roles, counters
             );
 
             GroupKey groupKey = new GroupKey(benchmarkName, mode, scoreUnit.raw());
@@ -172,6 +173,11 @@ public final class RawResultMapper {
         JsonElement el = obj.get(field);
         if (el == null || el.isJsonNull()) throw new IllegalArgumentException("Missing required field '" + field + "' in JMH JSON entry.");
         return el.getAsDouble();
+    }
+
+    private static int optionalInt(JsonObject obj, String field, int fallback) {
+        JsonElement el = obj.get(field);
+        return el == null || el.isJsonNull() ? fallback : el.getAsInt();
     }
 
     private static Double optionalDouble(JsonObject obj, String field) {

@@ -5,12 +5,13 @@ import io.github.kusoroadeolu.jmhpretty.engine.MarkdownExporter;
 import io.github.kusoroadeolu.jmhpretty.engine.MethodComparison;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
+import io.github.kusoroadeolu.jmhpretty.model.Percentile;
 import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
 import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
-import java.util.Objects;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -28,13 +29,20 @@ public class JmhPrettyPrinter {
     }
 
     public void print(String filePath) {
-        Objects.requireNonNull(filePath);
-        ParsedRun run = FileUtils.readJmhJson(filePath);
+        print(List.of(filePath));
+    }
+
+    /** Joins the results of every input and prints them together. An input is a file, a folder or a name pattern. */
+    public void print(List<String> inputs) {
+        ParsedRun run = FileUtils.readAll(inputs);
         if (run.groups().isEmpty()) {
-            System.err.println("No benchmark results in " + filePath);
+            System.err.println("No benchmark results in " + String.join(", ", inputs));
             return;
         }
         warnAboutUnknownCompareKeys(run);
+        if (builder.metric() != null && run.groups().stream().noneMatch(g -> g.variants().getFirst().mode().showsPercentiles())) {
+            System.err.println("Warning: --metric only applies to sample mode, and these results have none.");
+        }
         if (markdown) System.out.print(MarkdownExporter.toMarkdown(run, builder));
         else builder.renderOutput(run, TableType.COMPACT, true);
     }
@@ -44,6 +52,7 @@ public class JmhPrettyPrinter {
         private boolean showCounters = false;
         private boolean markdown = false;
         private final Set<String> compareBy = new LinkedHashSet<>();
+        private Percentile metric;
         private RenderTheme renderTheme;
 
         private Builder() {}
@@ -71,6 +80,12 @@ public class JmhPrettyPrinter {
             return this;
         }
 
+        /** Show only this percentile for sample mode benchmarks, instead of the mean and several percentiles. */
+        public Builder metric(Percentile metric) {
+            this.metric = metric;
+            return this;
+        }
+
         public Builder renderTheme(RenderTheme renderTheme) {
             this.renderTheme = renderTheme;
             return this;
@@ -78,7 +93,7 @@ public class JmhPrettyPrinter {
 
         public JmhPrettyPrinter build() {
             RenderTheme theme = renderTheme == null ? RenderTheme.DEFAULT : renderTheme;
-            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, theme), markdown);
+            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, metric, theme), markdown);
         }
     }
 
@@ -89,7 +104,7 @@ public class JmhPrettyPrinter {
 
         for (String key : builder.compareBy()) {
             if (known.contains(key)) continue;
-            System.err.println("Warning: no @Param named '" + key + "' to compare by. "
+            System.err.println("Warning: nothing named '" + key + "' to compare by. "
                     + "Available: " + String.join(", ", known));
         }
     }

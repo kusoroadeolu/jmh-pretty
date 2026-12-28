@@ -25,7 +25,7 @@ class MethodComparisonTest {
         assertEquals(List.of("b.Plain", "b.Other.x"), names(merged));
 
         String output = render(run, Set.of());
-        assertTrue(output.contains("5.00x slower"), output);
+        assertTrue(output.contains("* 10.000") && output.contains("50.000"), output);
         assertTrue(output.contains("Method"), output);
     }
 
@@ -39,14 +39,14 @@ class MethodComparisonTest {
         assertEquals(List.of("b.M.get", "b.M.put"), names(MethodComparison.apply(run, Set.of("impl"))));
         assertEquals(List.of("b.M"), names(MethodComparison.apply(run, Set.of("Method"))));
 
-        // Methods are ranked inside each impl: 30/10 for A and 80/20 for B.
+        // Methods are ranked inside each impl, so there is one winner for A and one for B.
         String output = render(run, Set.of("method"));
-        assertTrue(output.contains("3.00x slower") && output.contains("4.00x slower"), output);
+        assertTrue(output.contains("* 10.000") && output.contains("* 20.000"), output);
     }
 
     @Test
     void differentUnitsAreNeverMerged() {
-        BenchmarkVariantResult perSecond = new BenchmarkVariantResult(Map.of(), Mode.THRPT, 5, 1.0,
+        BenchmarkVariantResult perSecond = new BenchmarkVariantResult(Map.of(), Mode.THRPT, 1, 5, 1.0,
                 ScoreUnit.parse("ops/s"), PercentileSet.degenerate(5), List.of(), List.of());
         ParsedRun run = run(group("b.P.a", result(10)), group("b.P.b", perSecond));
         assertEquals(List.of("b.P.a", "b.P.b"), names(MethodComparison.apply(run, Set.of("method"))));
@@ -76,7 +76,7 @@ class MethodComparisonTest {
 
     private static BenchmarkVariantResult result(double score, String... param) {
         Map<String, String> params = param.length == 0 ? Map.of() : Map.of(param[0], param[1]);
-        return new BenchmarkVariantResult(params, Mode.AVGT, score, 0.1, ScoreUnit.parse("ns/op"),
+        return new BenchmarkVariantResult(params, Mode.AVGT, 1, score, 0.1, ScoreUnit.parse("ns/op"),
                 PercentileSet.degenerate(score), List.of(), List.of());
     }
 }

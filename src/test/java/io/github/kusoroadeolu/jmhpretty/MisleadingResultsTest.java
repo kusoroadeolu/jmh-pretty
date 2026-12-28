@@ -40,8 +40,8 @@ class MisleadingResultsTest {
                 run.groups().stream().map(g -> g.variants().getFirst().mode()).toList());
 
         String output = render(run, false);
-        assertTrue(output.contains("b.Plain.concat (thrpt)"), output);
-        assertTrue(output.contains("b.Plain.concat (avgt)"), output);
+        assertTrue(output.contains("Plain.concat thrpt"), output);
+        assertTrue(output.contains("Plain.concat avgt"), output);
         assertTrue(output.contains("Score (ops/s)"), output);
         assertTrue(output.contains("Score (s/op)"), output);
     }
@@ -53,7 +53,7 @@ class MisleadingResultsTest {
 
     @Test
     void titleStaysPlainWhenThereIsOnlyOneMode() {
-        assertFalse(render(parse(json(entry("thrpt", "X", 100, "1", "ops/s"))), false).contains("(thrpt)"));
+        assertFalse(render(parse(json(entry("thrpt", "X", 100, "1", "ops/s"))), false).contains("thrpt"));
     }
 
     @ParameterizedTest
@@ -94,8 +94,8 @@ class MisleadingResultsTest {
         String output = render(parse(json(
                 entry("avgt", "X", 2.9, "\"NaN\"", "ns/op"),
                 entry("avgt", "Y", 3.3, "\"NaN\"", "ns/op"))), false);
-        assertTrue(output.contains("1.00x ?"), output);
-        assertFalse(output.contains("slower  │"), output);
+        assertTrue(output.contains("2.900 ± NaN"), output);
+        assertFalse(output.contains("* 2.900") || output.contains("≈ 2.900"), output);
     }
 
     @Test
@@ -107,7 +107,7 @@ class MisleadingResultsTest {
         Clique.enableCliqueColors();
         try {
             String output = render(run, true);
-            String counters = output.substring(output.indexOf("(counters)"));
+            String counters = output.substring(output.indexOf("A counters"));
             assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("10.000")), counters);
             assertTrue(counters.contains(RenderTheme.DEFAULT.worst().on("20.000")), counters);
             assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("1000.000")), counters);
@@ -121,7 +121,7 @@ class MisleadingResultsTest {
         ScoreUnit unit = ScoreUnit.parse("ns/op");
         PercentileSet percentiles = PercentileSet.degenerate(score);
         GroupRole counter = new GroupRole("instructions", score, 1.0, ScoreUnit.parse("#/op"), percentiles);
-        return new BenchmarkVariantResult(Map.of("impl", impl, "size", size), Mode.AVGT, score, 1.0, unit,
+        return new BenchmarkVariantResult(Map.of("impl", impl, "size", size), Mode.AVGT, 1, score, 1.0, unit,
                 percentiles, List.of(), List.of(counter));
     }
 

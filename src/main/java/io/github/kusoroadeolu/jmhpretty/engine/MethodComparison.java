@@ -12,7 +12,7 @@ import java.util.*;
  * so the rest of the renderer compares methods the same way it compares any other param.
  * <p>
  * This happens when the user asks for it with {@code --compare-by method}, or on its own when each method has a
- * single result, because a one-row table has nothing to compare.
+ * single result per thread count, because its own table would have nothing to compare.
  */
 public final class MethodComparison {
 
@@ -46,11 +46,16 @@ public final class MethodComparison {
     private static boolean canMerge(List<BenchmarkGroup> methods, boolean requested) {
         if (methods.size() < 2) return false;
         for (BenchmarkGroup m : methods) {
-            if (!requested && m.variants().size() > 1) return false;
+            if (!requested && !hasOneResultPerThreadCount(m)) return false;
             if (m.variants().stream().anyMatch(BenchmarkVariantResult::isGroupBenchmark)) return false;
             if (m.paramKeys().stream().anyMatch(METHOD_KEY::equalsIgnoreCase)) return false; // a real @Param wins
         }
         return true;
+    }
+
+    private static boolean hasOneResultPerThreadCount(BenchmarkGroup method) {
+        Set<Integer> threads = new HashSet<>();
+        return method.variants().stream().allMatch(v -> threads.add(v.threads()));
     }
 
     private static BenchmarkGroup merge(String className, List<BenchmarkGroup> methods) {
@@ -66,8 +71,7 @@ public final class MethodComparison {
                 Map<String, String> params = new LinkedHashMap<>();
                 params.put(METHOD_KEY, method);
                 params.putAll(v.params());
-                variants.add(new BenchmarkVariantResult(params, v.mode(), v.score(), v.error(), v.scoreUnit(),
-                        v.percentiles(), v.roles(), v.counters()));
+                variants.add(v.withParams(params));
             }
         }
         return new BenchmarkGroup(className, List.copyOf(paramKeys), variants);

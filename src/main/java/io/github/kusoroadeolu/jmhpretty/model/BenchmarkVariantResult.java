@@ -6,6 +6,7 @@ import java.util.Map;
 public record BenchmarkVariantResult(
         Map<String, String> params,   // never null; {} when no @Param
         Mode mode,
+        int threads,
         double score,
         Double error,                 // null on "NaN" or absent field
         ScoreUnit scoreUnit,
@@ -15,5 +16,9 @@ public record BenchmarkVariantResult(
 ) {
     public boolean isGroupBenchmark() {
         return roles != null && !roles.isEmpty();
+    }
+
+    public BenchmarkVariantResult withParams(Map<String, String> newParams) {
+        return new BenchmarkVariantResult(newParams, mode, threads, score, error, scoreUnit, percentiles, roles, counters);
     }
 }
