@@ -37,7 +37,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         boolean scaling() { return axisKeys.isEmpty(); }
     }
 
-    private record Ctx(Layout layout, boolean showAlloc, boolean showPercentiles, int dp) {}
+    private record Ctx(Layout layout, boolean showAlloc, boolean showPercentiles, int dp, boolean markdown) {}
 
     /** Verdicts for the score column plus one analysis per percentile column. */
     private record Comparison(Analysis score, List<Analysis> percentiles, boolean scaling,
@@ -52,12 +52,14 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         ParsedRun run = MethodComparison.apply(parsedRun, compareBy);
         StringBuilder sb = new StringBuilder();
 
-        sb.append("%s = %s, %s = %s, %s = %s".formatted(
+        // Markdown has no colors, so the color legend would mean nothing there.
+        if (tableType != TableType.MARKDOWN) sb.append("%s = %s, %s = %s, %s = %s".formatted(
                         renderTheme.best().on("green"), renderTheme.legend().on("fastest/best"),
                         renderTheme.tie().on("yellow"), renderTheme.legend().on("within error of best"),
                         renderTheme.worst().on("red"), renderTheme.legend().on("slowest/worst")))
-                .append(System.lineSeparator())
-                .append(renderTheme.legend().on("vs best: x slower than the best row in its block (≈ = score ± error overlap, ? = no error reported, so not ranked)"))
+                .append(System.lineSeparator());
+
+        sb.append(renderTheme.legend().on("vs best: x slower than the best row in its block (≈ = score ± error overlap, ? = no error reported, so not ranked)"))
                 .append(System.lineSeparator())
                 .append(System.lineSeparator());
 
@@ -72,20 +74,27 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
             Table table = buildTable(group, tableType);
             if (appendFrame) sb.append(buildFrame(title, table));
-            else sb.append(table.get());
+            else appendPlain(sb, title, table, tableType);
             sb.append(System.lineSeparator());
 
             if (showCounters) {
                 Table counters = buildCounterTable(group, tableType);
                 if (counters != null) {
                     if (appendFrame) sb.append(buildFrame(title + " (counters)", counters));
-                    else sb.append(counters.get());
+                    else appendPlain(sb, title + " (counters)", counters, tableType);
                     sb.append(System.lineSeparator());
                 }
             }
         }
 
         return sb.toString();
+    }
+
+    private static void appendPlain(StringBuilder sb, String title, Table table, TableType tableType) {
+        String nl = System.lineSeparator();
+        if (tableType == TableType.MARKDOWN) sb.append("### ").append(title).append(nl).append(nl);
+        sb.append(table.get());
+        if (tableType == TableType.MARKDOWN) sb.append(nl);
     }
 
     private boolean isGroupBenchmark(BenchmarkGroup group) {
@@ -142,7 +151,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         Layout layout = layout(group);
         boolean showAlloc = all.stream().anyMatch(v -> counterOf(v, HEADLINE_COUNTER) != null);
         boolean showPercentiles = first.mode().showsPercentiles();
-        Ctx ctx = new Ctx(layout, showAlloc, showPercentiles, decimalsFor(all));
+        Ctx ctx = new Ctx(layout, showAlloc, showPercentiles, decimalsFor(all), tableType == TableType.MARKDOWN);
 
         List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
         headers.addAll(appendHeader(layout.axisKeys()));
@@ -262,14 +271,15 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
     private void addParamCells(List<String> row, Ctx ctx, BenchmarkVariantResult v,
                                boolean showFixed, boolean showAxis, boolean italic) {
-        for (String k : ctx.layout().fixedKeys()) row.add(paramCell(v, k, showFixed, italic));
-        for (String k : ctx.layout().axisKeys()) row.add(paramCell(v, k, showAxis, italic));
+        for (String k : ctx.layout().fixedKeys()) row.add(paramCell(ctx, v, k, showFixed, italic));
+        for (String k : ctx.layout().axisKeys()) row.add(paramCell(ctx, v, k, showAxis, italic));
     }
 
-    private static String paramCell(BenchmarkVariantResult v, String key, boolean show, boolean italic) {
+    private static String paramCell(Ctx ctx, BenchmarkVariantResult v, String key, boolean show, boolean italic) {
         if (!show) return "";
         // Clique reads "[red]" as a style tag, so a param value that contains brackets has to be escaped.
         String s = v.params().getOrDefault(key, "").replace("[", "\\[");
+        if (ctx.markdown()) s = s.replace("|", "\\|");
         return italic ? italicize(s) : s;
     }
 
@@ -380,7 +390,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         if (units.isEmpty()) return null;
 
         Layout layout = layout(group);
-        Ctx ctx = new Ctx(layout, false, false, 3);
+        Ctx ctx = new Ctx(layout, false, false, 3, tableType == TableType.MARKDOWN);
 
         List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
         headers.addAll(appendHeader(layout.axisKeys()));

@@ -44,6 +44,7 @@ java -jar target/jmh-pretty.jar results.json --counters --compare-by impl
 - `--verbose` / `-v`: optional. Expands the percentile columns shown for `SAMPLE`/`ALL` mode benchmarks.
 - `--counters` / `-c`: optional. Adds a second table per benchmark with profiler metrics (such as those from `-prof gc`) and other counters.
 - `--compare-by <a>[,<b>...]`: optional. The `@Param` names to compare rows by, in any letter case. By default, params with non-numeric values are used. Use `method` to compare the benchmark methods of a class with each other.
+- `--markdown` / `-m`: optional. Prints Markdown tables without colors. Save them with `... results.json --markdown > results.md`.
 - `--help` / `-h`: prints the options.
 
 If the table borders show up as `?`, your terminal is not using UTF-8. Run it with `java -Dstdout.encoding=UTF-8 -jar ...`.

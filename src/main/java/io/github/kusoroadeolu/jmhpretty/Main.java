@@ -18,6 +18,7 @@ public class Main {
               -c, --counters                also show profiler metrics and other counters
                   --compare-by <a>[,<b>...] compare rows by these @Param names;
                                             "method" compares the methods of a class
+              -m, --markdown                print Markdown tables, for example for a readme
               -h, --help                    show this help
             """;
 
@@ -27,6 +28,7 @@ public class Main {
         String filePath = null;
         boolean verbose = false;
         boolean counters = false;
+        boolean markdown = false;
         Set<String> compareBy = new LinkedHashSet<>();
 
         for (int i = 0; i < args.length; i++) {
@@ -38,6 +40,7 @@ public class Main {
                 }
                 case "--verbose", "-v" -> verbose = true;
                 case "--counters", "-c" -> counters = true;
+                case "--markdown", "-m" -> markdown = true;
                 case "--compare-by" -> {
                     if (++i >= args.length) printErrorAndExit("--compare-by needs at least one @Param name");
                     for (String key : args[i].split(",")) {
@@ -64,6 +67,7 @@ public class Main {
         JmhPrettyPrinter.Builder builder = JmhPrettyPrinter.builder();
         if (verbose) builder.verbose();
         if (counters) builder.showCounters();
+        if (markdown) builder.markdown();
         if (!compareBy.isEmpty()) builder.compareBy(compareBy.toArray(String[]::new));
         try {
             builder.build().print(p.toString());

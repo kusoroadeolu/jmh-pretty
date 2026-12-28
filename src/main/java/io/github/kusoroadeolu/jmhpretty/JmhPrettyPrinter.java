@@ -1,6 +1,7 @@
 package io.github.kusoroadeolu.jmhpretty;
 
 import io.github.kusoroadeolu.clique.configuration.TableType;
+import io.github.kusoroadeolu.jmhpretty.engine.MarkdownExporter;
 import io.github.kusoroadeolu.jmhpretty.engine.MethodComparison;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
 import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
@@ -15,9 +16,11 @@ import java.util.TreeSet;
 
 public class JmhPrettyPrinter {
     private final ResultRenderer builder;
+    private final boolean markdown;
 
-    private JmhPrettyPrinter(ResultRenderer builder) {
+    private JmhPrettyPrinter(ResultRenderer builder, boolean markdown) {
         this.builder = builder;
+        this.markdown = markdown;
     }
 
     public static Builder builder() {
@@ -32,12 +35,14 @@ public class JmhPrettyPrinter {
             return;
         }
         warnAboutUnknownCompareKeys(run);
-        builder.renderOutput(run, TableType.COMPACT, true);
+        if (markdown) System.out.print(MarkdownExporter.toMarkdown(run, builder));
+        else builder.renderOutput(run, TableType.COMPACT, true);
     }
 
     public static class Builder {
         private boolean verbose = false;
         private boolean showCounters = false;
+        private boolean markdown = false;
         private final Set<String> compareBy = new LinkedHashSet<>();
         private RenderTheme renderTheme;
 
@@ -54,6 +59,12 @@ public class JmhPrettyPrinter {
             return this;
         }
 
+        /** Print Markdown tables instead of colored terminal tables. */
+        public Builder markdown() {
+            this.markdown = true;
+            return this;
+        }
+
         /** Force which @Param keys are the comparison axis instead of auto-detecting non-numeric ones. */
         public Builder compareBy(String... paramKeys) {
             compareBy.addAll(Arrays.asList(paramKeys));
@@ -67,7 +78,7 @@ public class JmhPrettyPrinter {
 
         public JmhPrettyPrinter build() {
             RenderTheme theme = renderTheme == null ? RenderTheme.DEFAULT : renderTheme;
-            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, theme));
+            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, theme), markdown);
         }
     }
 

@@ -1,6 +1,9 @@
 package io.github.kusoroadeolu.jmhpretty;
 
 import io.github.kusoroadeolu.clique.Clique;
+import io.github.kusoroadeolu.jmhpretty.engine.MarkdownExporter;
+import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
+import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
 import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
 import io.github.kusoroadeolu.jmhpretty.utils.ParseFailedException;
 import org.junit.jupiter.api.BeforeAll;
@@ -15,6 +18,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,6 +72,30 @@ class CommandLineTest {
         Output output = run(results("[]"));
         assertEquals("", output.out());
         assertTrue(output.err().contains("No benchmark results"), output.err());
+    }
+
+    @Test
+    void markdownHasHeadingsAndNoColors() throws IOException {
+        Clique.enableCliqueColors();
+        try {
+            String out = run(results(RESULTS.replace("int[]", "a|b")), "--markdown").out();
+            assertTrue(out.contains("### b.A" + System.lineSeparator() + System.lineSeparator() + "|"), out);
+            assertTrue(out.contains("[red]"), out);
+            assertTrue(out.contains("a\\|b"), out);
+            assertFalse(out.contains("\033"), out);
+            assertFalse(out.contains("green"), out);
+        } finally {
+            Clique.disableCliqueColors();
+        }
+    }
+
+    @Test
+    void markdownExportCreatesTheFileAndThenAppends() throws IOException {
+        Path md = dir.resolve("out.md");
+        ResultRenderer renderer = new ResultRenderer(false, false, Set.of(), RenderTheme.DEFAULT);
+        MarkdownExporter.exportToFile(results(RESULTS), md.toString(), renderer);
+        MarkdownExporter.exportToFile(results(RESULTS), md.toString(), renderer);
+        assertEquals(2, Files.readString(md).split("### b.A", -1).length - 1);
     }
 
     @ParameterizedTest
