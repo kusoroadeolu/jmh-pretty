@@ -4,22 +4,28 @@ import io.github.kusoroadeolu.clique.Clique;
 import io.github.kusoroadeolu.clique.configuration.TableType;
 import io.github.kusoroadeolu.jmhpretty.engine.ResultRenderer;
 import io.github.kusoroadeolu.jmhpretty.model.*;
-import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
+import io.github.kusoroadeolu.jmhpretty.mapper.RawResultMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.net.URISyntaxException;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** The fixtures are real JMH output with the raw data removed; the file name ends with the JMH version. */
+/** Metric names and units are copied from real JMH 1.36 and 1.37 output. "·" is the separator 1.36 used. */
 class MisleadingResultsTest {
+
+    private static final String ALL_MODES = json(
+            entry("thrpt", "X", 57394460.12, "28977.6", "ops/s"),
+            entry("avgt", "X", 0.00000001428, "0.00000000072", "s/op"),
+            entry("sample", "X", 0.0000001499, "0.0000000262", "s/op"),
+            entry("ss", "X", 0.000007, "0.000001", "s/op"));
 
     @BeforeAll
     static void plainText() {
@@ -28,7 +34,7 @@ class MisleadingResultsTest {
 
     @Test
     void eachModeGetsItsOwnTable() {
-        ParsedRun run = parse("modes-1.37");
+        ParsedRun run = parse(ALL_MODES);
 
         assertEquals(List.of(Mode.THRPT, Mode.AVGT, Mode.SAMPLE, Mode.SS),
                 run.groups().stream().map(g -> g.variants().getFirst().mode()).toList());
@@ -42,39 +48,41 @@ class MisleadingResultsTest {
 
     @Test
     void tinyScoresAreNotRoundedToZero() {
-        assertFalse(render(parse("modes-1.37"), false).contains("0.000000 ±"));
+        assertFalse(render(parse(ALL_MODES), false).contains("0.000000 ±"));
     }
 
     @Test
     void titleStaysPlainWhenThereIsOnlyOneMode() {
-        assertFalse(render(parse("params-gc-1.37"), false).contains("(thrpt)"));
+        assertFalse(render(parse(json(entry("thrpt", "X", 100, "1", "ops/s"))), false).contains("(thrpt)"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"params-gc-1.36", "params-gc-1.37"})
-    void allocationColumnIsShownForOldAndNewJmh(String fixture) {
-        assertTrue(render(parse(fixture), false).contains("alloc (B/op)"));
+    @ValueSource(strings = {"·gc.alloc.rate.norm", "gc.alloc.rate.norm"})
+    void allocationColumnIsShownForOldAndNewJmh(String name) {
+        String json = json(entry("thrpt", "X", 100, "1", "ops/s", metric(name, 16, "B/op")));
+        assertTrue(render(parse(json), false).contains("alloc (B/op)"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"sample-1.36", "sample-1.37"})
-    void percentilesAreNotMistakenForGroupRoles(String fixture) {
-        for (BenchmarkVariantResult v : parse(fixture).groups().getFirst().variants()) {
-            assertEquals(List.of(), v.roles());
-            assertEquals(List.of(), v.counters());
-        }
+    @ValueSource(strings = {"get·p0.50", "p0.50"})
+    void percentilesAreNotMistakenForGroupRoles(String name) {
+        BenchmarkVariantResult v = onlyResult(entry("sample", "X", 50, "1", "ns/op", metric(name, 36, "ns/op")));
+        assertEquals(List.of(), v.roles());
+        assertEquals(List.of(), v.counters());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"group-sample-1.36", "group-sample-1.37"})
-    void realGroupRolesAreKept(String fixture) {
-        BenchmarkVariantResult v = parse(fixture).groups().getFirst().variants().getFirst();
+    @ValueSource(strings = {"read·p0.50", "read:p0.50"})
+    void realGroupRolesAreKept(String percentile) {
+        BenchmarkVariantResult v = onlyResult(entry("sample", "X", 50, "1", "ns/op",
+                metric("read", 40, "ns/op"), metric(percentile, 36, "ns/op"), metric("write", 60, "ns/op")));
         assertEquals(List.of("read", "write"), v.roles().stream().map(GroupRole::name).toList());
     }
 
     @Test
     void auxCountersAreNotLabelledAsRoles() {
-        String output = render(parse("aux-counters-1.37"), false);
+        String output = render(parse(json(entry("thrpt", "X", 100, "1", "ops/s",
+                metric("hits", 75, "ops/s"), metric("misses", 25, "ops/s")))), false);
         assertTrue(output.contains("Metric"), output);
         assertTrue(output.contains("overall"), output);
         assertFalse(output.contains("Role"), output);
@@ -83,7 +91,9 @@ class MisleadingResultsTest {
 
     @Test
     void singleIterationRunIsNotRanked() {
-        String output = render(parse("single-iteration-1.37"), false);
+        String output = render(parse(json(
+                entry("avgt", "X", 2.9, "\"NaN\"", "ns/op"),
+                entry("avgt", "Y", 3.3, "\"NaN\"", "ns/op"))), false);
         assertTrue(output.contains("1.00x ?"), output);
         assertFalse(output.contains("slower  │"), output);
     }
@@ -119,12 +129,31 @@ class MisleadingResultsTest {
         return new ResultRenderer(false, counters, Set.of(), RenderTheme.DEFAULT).buildOutput(run, TableType.COMPACT, true);
     }
 
-    private static ParsedRun parse(String fixture) {
+    private static BenchmarkVariantResult onlyResult(String entry) {
+        return parse(json(entry)).groups().getFirst().variants().getFirst();
+    }
+
+    private static ParsedRun parse(String json) {
         try {
-            return FileUtils.readJmhJson(Path.of(
-                    MisleadingResultsTest.class.getResource("/" + fixture + ".json").toURI()).toString());
-        } catch (URISyntaxException e) {
+            return RawResultMapper.parse(new StringReader(json));
+        } catch (IOException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private static String json(String... entries) {
+        return "[" + String.join(",", entries) + "]";
+    }
+
+    private static String entry(String mode, String impl, double score, String error, String unit, String... secondary) {
+        return """
+                {"benchmark": "b.Plain.concat", "mode": "%s", "params": {"impl": "%s"},
+                 "primaryMetric": {"score": %s, "scoreError": %s, "scoreUnit": "%s"},
+                 "secondaryMetrics": {%s}}""".formatted(mode, impl, score, error, unit, String.join(",", secondary));
+    }
+
+    private static String metric(String name, double score, String unit) {
+        return """
+                "%s": {"score": %s, "scoreError": 1, "scoreUnit": "%s"}""".formatted(name, score, unit);
     }
 }
