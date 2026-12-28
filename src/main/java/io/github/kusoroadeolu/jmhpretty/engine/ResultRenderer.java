@@ -308,6 +308,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         if (ctx.showPercentiles()) for (Percentile p : percentiles()) headers.add(renderTheme.header().on(p.label()));
 
         Table table = table(tableType, headers, firstNumericCol);
+        Set<String> rankedRoles = isGroup ? RoleFinder.find(group.variants()) : Set.of();
 
         boolean firstBlock = true;
         for (List<BenchmarkVariantResult> block : layout.blocks()) {
@@ -315,7 +316,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             if (!firstBlock) table.row(blankRow(headers.size()));
             firstBlock = false;
 
-            if (isGroup) renderGroupBlock(table, ctx, block);
+            if (isGroup) renderGroupBlock(table, ctx, block, rankedRoles);
             else renderNormalBlock(table, ctx, block);
         }
 
@@ -340,7 +341,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         }
     }
 
-    private void renderGroupBlock(Table table, Ctx ctx, List<BenchmarkVariantResult> block) {
+    private void renderGroupBlock(Table table, Ctx ctx, List<BenchmarkVariantResult> block, Set<String> rankedRoles) {
         boolean scaling = ctx.layout().scaling();
 
         // role name -> that role's result from each variant in this block, in order
@@ -353,11 +354,15 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
         Map<String, Comparison> comparisons = new HashMap<>();
         rolesByName.forEach((name, roles) -> {
-            ScoreUnit.Kind kind = roles.getFirst().scoreUnit().kind();
+            // Counters are shown but never ranked: nothing says whether more of them is better.
+            ScoreUnit.Kind kind = rankedRoles.contains(name) ? roles.getFirst().scoreUnit().kind() : ScoreUnit.Kind.NONE;
             comparisons.put(name, new Comparison(
                     compareValues(ctx, roles.stream().map(ctx::value).toList(), roles.stream().map(GroupRole::error).toList(), kind),
                     comparePercentiles(ctx, roles.stream().map(GroupRole::percentiles).toList(), kind)));
         });
+
+        // Without known roles the overall score is the only one that can be ranked.
+        Analysis overall = rankedRoles.isEmpty() ? compareScores(ctx, block) : null;
 
         Map<String, Integer> cursor = new HashMap<>();
 
@@ -379,11 +384,12 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                 firstRowOfVariant = false;
             }
 
-            // Overall row (JMH's primary score): last in its variant's block, never colored, dimmed + italic.
+            // Overall row (JMH's primary score): last in its variant's block, dimmed + italic when the roles are ranked.
             List<String> agg = new ArrayList<>();
             addParamCells(agg, ctx, v, scaling ? firstRowOfVariant : (i == 0 && firstRowOfVariant), firstRowOfVariant, true);
             agg.add(italicize(AGGREGATE_ROLE_LABEL));
-            agg.add(italicize(num(ctx.value(v), ctx.dp()) + errorText(ctx, v.error())));
+            agg.add(overall != null ? scoreCell(ctx, v, overall.verdict(i))
+                    : italicize(num(ctx.value(v), ctx.dp()) + errorText(ctx, v.error())));
             if (ctx.showAlloc()) {
                 GroupRole c = counterOf(v, HEADLINE_COUNTER);
                 agg.add(c == null ? "" : italicize(plainNum(c.score())));

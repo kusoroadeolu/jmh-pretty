@@ -51,6 +51,39 @@ class MisleadingResultsTest {
         assertFalse(render(parse(ALL_MODES), false).contains("0.000000 ±"));
     }
 
+    /** Scores from a real producer/consumer run, where queueEmpty and successfulDeq are @AuxCounters. */
+    @Test
+    void countersAreNotRankedButRolesAre() {
+        String output = render(parse(json(
+                threads(4, entry("thrpt", "X", 12.0, "0.1", "ops/us", metric("consumer", 8.5, "ops/us"),
+                        metric("producer", 3.5, "ops/us"), metric("queueEmpty", 6.25, "ops/us"), metric("successfulDeq", 2.5, "ops/us"))),
+                threads(4, entry("thrpt", "Y", 40.0, "0.1", "ops/us", metric("consumer", 25.5, "ops/us"),
+                        metric("producer", 14.5, "ops/us"), metric("queueEmpty", 19.25, "ops/us"), metric("successfulDeq", 7.0, "ops/us"))))), false);
+        assertTrue(output.contains("* 25.500") && output.contains("* 14.500"), output);
+        assertFalse(output.contains("* 19.250") || output.contains("* 7.000") || output.contains("* 40.000"), output);
+    }
+
+    @Test
+    void rolesAreFoundInAverageTimeModeWhateverTheThreadSplit() {
+        // One consumer thread and three producer threads: (0.25619473422105954 + 3 * 0.7358236922965018) / 4
+        String output = render(parse(json(
+                threads(4, entry("avgt", "X", 0.6159164527776413, "0.001", "us/op", metric("consumer", 0.25619473422105954, "us/op"),
+                        metric("producer", 0.7358236922965018, "us/op"), metric("queueEmpty", 0.9719118803900297, "us/op"))),
+                threads(4, entry("avgt", "Y", 7.0, "0.001", "us/op", metric("consumer", 4.0, "us/op"),
+                        metric("producer", 8.0, "us/op"), metric("queueEmpty", 9.5, "us/op"))))), false);
+        assertTrue(output.contains("≈ 0.256") || output.contains("* 0.256"), output);
+        assertFalse(output.contains("* 0.972") || output.contains("≈ 0.972"), output);
+    }
+
+    @Test
+    void countersOfAPlainBenchmarkLeaveTheOverallScoreRanked() {
+        String output = render(parse(json(
+                entry("thrpt", "X", 100, "1", "ops/s", metric("hits", 75, "ops/s"), metric("misses", 25, "ops/s")),
+                entry("thrpt", "Y", 200, "1", "ops/s", metric("hits", 110, "ops/s"), metric("misses", 90, "ops/s")))), false);
+        assertTrue(output.contains("* 200.00"), output);
+        assertFalse(output.contains("* 110.00") || output.contains("* 90.00"), output);
+    }
+
     @Test
     void anAlmostZeroCounterDoesNotAddDecimalsToTheWholeTable() {
         String output = render(parse(json(entry("thrpt", "X", 12.0298495, "1.8847746", "ops/us",
@@ -159,6 +192,10 @@ class MisleadingResultsTest {
                 {"benchmark": "b.Plain.concat", "mode": "%s", "params": {"impl": "%s"},
                  "primaryMetric": {"score": %s, "scoreError": %s, "scoreUnit": "%s"},
                  "secondaryMetrics": {%s}}""".formatted(mode, impl, score, error, unit, String.join(",", secondary));
+    }
+
+    private static String threads(int threads, String entry) {
+        return entry.replace("\"mode\"", "\"threads\": " + threads + ", \"mode\"");
     }
 
     private static String metric(String name, double score, String unit) {
