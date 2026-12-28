@@ -8,7 +8,7 @@ A CLI tool that turns raw [JMH](https://openjdk.org/projects/code-tools/jmh/) `-
 - Relative color-coding per benchmark group: best result and worst result computed independently for each param combination.
 - Mode-aware: percentile columns (`p99`, `p99.9`, `p99.99`, `max`) are only shown for `SAMPLE` / `ALL` modes, since they're meaningless for `THRPT`, `AVGT`, and `SS`.
 - `--verbose` mode expands percentiles to the full set: `p00, p50, p90, p95, p99, p99.9, p99.99, p99.999, p99.9999, max`.
-- For `@Group` benchmarks, each role gets its own row (colored relative to other variants of that same role), followed by a dimmed/italicized aggregate row summing the group.
+- For `@Group` benchmarks, each role gets its own row (colored relative to other variants of that same role), followed by a dimmed/italicized `overall` row with JMH's score for the whole group.
 - Clears the screen and prints a legend before rendering, so color meaning is always visible.
 
 ## Requirements
@@ -52,10 +52,10 @@ If the path points to a directory instead of a file, `jmhpretty` exits with an e
 
 ## Output
 
-Each benchmark is rendered as its own framed table, titled with the benchmark name. Columns, in order:
+Each benchmark is rendered as its own framed table, titled with the benchmark name. A benchmark run in several modes gets one table per mode, with the mode added to the title. Columns, in order:
 
 1. One column per `@Param` key (union of all param keys seen for that benchmark, in first-encountered order).
-2. `Role`: **only for `@Group` benchmarks**, naming the group role (e.g. `readerEmpty`, `deleteMin_4_4`).
+2. `Metric`: **only for `@Group` and `@AuxCounters` benchmarks**, naming the group role or counter (e.g. `readerEmpty`, `hits`). JMH's JSON does not say which of the two it is.
 3. `Score`
 4. `Error` (`±`, or `NaN` if JMH didn't report one).
 5. Percentile columns: **only for `SAMPLE`/`ALL` mode**.
@@ -73,11 +73,13 @@ For any benchmark with 2+ variants, `jmhpretty` computes a best/worst index per 
 | **Worst** | The single worst scores in its comparison set |
 | Neutral | Everything else (unstyled)                    |
 
-Direction (higher-is-better vs. lower-is-better) is derived from the score unit (`ops/*` = throughput = higher is better; `*/op` = latency = lower is better), so mixed-mode comparisons stay correct.
+Direction (higher-is-better vs. lower-is-better) is derived from the score unit (`ops/*` = throughput = higher is better; `*/op` = latency = lower is better), so every mode is ranked in the right direction.
+
+If JMH reported no error for a score (`NaN`, usually from too few iterations), the row is not ranked and its ratio is followed by `?`.
 
 ### `@Group` benchmarks
 
-For benchmarks using JMH's `@Group`, each variant produces one row per role (from `secondaryMetrics`), colored relative to that role across all param combinations, plus a trailing **aggregate** row (dimmed, italicized, never colored) summing the whole group for that param combination.
+For benchmarks using JMH's `@Group`, each variant produces one row per role (from `secondaryMetrics`), colored relative to that role across all param combinations, plus a trailing **overall** row (dimmed, italicized, never colored) with JMH's score for the whole group for that param combination.
 
 ## What gets parsed
 

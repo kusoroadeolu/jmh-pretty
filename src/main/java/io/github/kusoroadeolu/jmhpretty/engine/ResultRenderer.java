@@ -25,8 +25,8 @@ import java.util.*;
 public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> compareBy, RenderTheme renderTheme) {
 
     private static final String NO_RATIO = dim("—");
-    private static final String AGGREGATE_ROLE_LABEL = "aggregate";
-    private static final String HEADLINE_COUNTER = "·gc.alloc.rate.norm";
+    private static final String AGGREGATE_ROLE_LABEL = "overall";
+    private static final String HEADLINE_COUNTER = "gc.alloc.rate.norm";
     private static final String FOOTER = buildFooter();
 
     public ResultRenderer {
@@ -56,20 +56,28 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                         renderTheme.tie().on("yellow"), renderTheme.legend().on("within error of best"),
                         renderTheme.worst().on("red"), renderTheme.legend().on("slowest/worst")))
                 .append(System.lineSeparator())
-                .append(renderTheme.legend().on("vs best: x slower than the best row in its block (≈ = score ± error overlap)"))
+                .append(renderTheme.legend().on("vs best: x slower than the best row in its block (≈ = score ± error overlap, ? = no error reported, so not ranked)"))
                 .append(System.lineSeparator())
                 .append(System.lineSeparator());
 
+        Map<String, Integer> tablesPerBenchmark = new HashMap<>();
+        for (BenchmarkGroup group : run.groups()) tablesPerBenchmark.merge(group.benchmarkName(), 1, Integer::sum);
+
         for (BenchmarkGroup group : run.groups()) {
+            String title = group.benchmarkName();
+            if (tablesPerBenchmark.get(title) > 1) {
+                title += " (" + group.variants().getFirst().mode().name().toLowerCase(Locale.ROOT) + ")";
+            }
+
             Table table = buildTable(group, tableType);
-            if (appendFrame) sb.append(buildFrame(group.benchmarkName(), table));
+            if (appendFrame) sb.append(buildFrame(title, table));
             else sb.append(table.get());
             sb.append(System.lineSeparator());
 
             if (showCounters) {
                 Table counters = buildCounterTable(group, tableType);
                 if (counters != null) {
-                    if (appendFrame) sb.append(buildFrame(group.benchmarkName() + " (counters)", counters));
+                    if (appendFrame) sb.append(buildFrame(title + " (counters)", counters));
                     else sb.append(counters.get());
                     sb.append(System.lineSeparator());
                 }
@@ -137,7 +145,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
         List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
         headers.addAll(appendHeader(layout.axisKeys()));
-        if (isGroup) headers.add(renderTheme.header().on("Role"));
+        if (isGroup) headers.add(renderTheme.header().on("Metric"));
 
         int firstNumericCol = headers.size();
         headers.add(renderTheme.header().on("Score (" + first.scoreUnit().raw() + ")"));
@@ -177,7 +185,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                 block.getFirst().scoreUnit().kind(),
                 ctx.showPercentiles(), scaling);
 
-        Analysis alloc = ctx.showAlloc() ? allocAnalysis(ctx, block) : null;
+        Analysis alloc = ctx.showAlloc() ? counterAnalysis(ctx, block, HEADLINE_COUNTER) : null;
 
         for (int i = 0; i < block.size(); i++) {
             BenchmarkVariantResult v = block.get(i);
@@ -232,7 +240,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                 firstRowOfVariant = false;
             }
 
-            // Aggregate row: last in its variant's block, never colored, dimmed + italic.
+            // Overall row (JMH's primary score): last in its variant's block, never colored, dimmed + italic.
             List<String> agg = new ArrayList<>();
             addParamCells(agg, ctx, v, scaling ? firstRowOfVariant : (i == 0 && firstRowOfVariant), firstRowOfVariant, true);
             agg.add(italicize(AGGREGATE_ROLE_LABEL));
@@ -291,6 +299,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         String text = switch (verdict) {
             case BEST -> "1.00x";
             case TIED -> String.format(Locale.ROOT, "≈%.2fx", ratio);
+            case UNKNOWN -> dim(String.format(Locale.ROOT, "%.2fx ?", ratio));
             default -> String.format(Locale.ROOT, "%.2fx slower", ratio);
         };
         return ColorEngine.applyMarkup(text, verdict, renderTheme);
@@ -310,13 +319,13 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         return ColorEngine.applyMarkup(plainNum(counter.score()), verdict, renderTheme);
     }
 
-    private Analysis allocAnalysis(Ctx ctx, List<BenchmarkVariantResult> block) {
+    private Analysis counterAnalysis(Ctx ctx, List<BenchmarkVariantResult> block, String name) {
         List<Double> scores = new ArrayList<>();
         List<Double> errors = new ArrayList<>();
         ScoreUnit.Kind kind = ScoreUnit.Kind.NONE;
 
         for (BenchmarkVariantResult v : block) {
-            GroupRole c = counterOf(v, HEADLINE_COUNTER);
+            GroupRole c = counterOf(v, name);
             scores.add(c == null ? Double.NaN : c.score());
             errors.add(c == null ? null : c.error());
             if (c != null && kind == ScoreUnit.Kind.NONE) kind = c.scoreUnit().kind();
@@ -358,61 +367,46 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
     /** Every counter except the headline one already shown inline. Null when there is nothing to show. */
     private Table buildCounterTable(BenchmarkGroup group, TableType tableType) {
-        List<BenchmarkVariantResult> variants = group.variants();
-
-        Map<String, List<GroupRole>> byName = new LinkedHashMap<>();
-        for (int i = 0; i < variants.size(); i++) {
-            if (variants.get(i).counters() == null) continue;
-            for (GroupRole c : variants.get(i).counters()) {
-                if (c.name().equals(HEADLINE_COUNTER)) continue;
-                byName.computeIfAbsent(c.name(), k -> new ArrayList<>(Collections.nCopies(variants.size(), null)))
-                        .set(i, c);
+        // counter name -> unit, in first-seen order
+        Map<String, String> units = new LinkedHashMap<>();
+        for (BenchmarkVariantResult v : group.variants()) {
+            if (v.counters() == null) continue;
+            for (GroupRole c : v.counters()) {
+                if (!c.name().equals(HEADLINE_COUNTER)) units.putIfAbsent(c.name(), c.scoreUnit().raw());
             }
         }
-        if (byName.isEmpty()) return null;
+        if (units.isEmpty()) return null;
 
-        List<String> headers = new ArrayList<>(appendHeader(group.paramKeys()));
-        Map<String, Analysis> analyses = new HashMap<>();
-        Map<String, int[]> positions = new HashMap<>();
+        Layout layout = layout(group);
+        Ctx ctx = new Ctx(layout, false, false, 3);
 
-        byName.forEach((name, perVariant) -> {
-            List<Double> scores = new ArrayList<>();
-            List<Double> errors = new ArrayList<>();
-            int[] pos = new int[perVariant.size()];
-
-            for (int i = 0; i < perVariant.size(); i++) {
-                GroupRole c = perVariant.get(i);
-                if (c == null) { pos[i] = -1; continue; }
-                pos[i] = scores.size();
-                scores.add(c.score());
-                errors.add(c.error());
-            }
-
-            GroupRole sample = perVariant.stream().filter(Objects::nonNull).findFirst().orElseThrow();
-            analyses.put(name, ColorEngine.analyze(scores, errors, sample.scoreUnit().kind()));
-            positions.put(name, pos);
-            headers.add(renderTheme.header().on(counterDisplayName(name) + " (" + sample.scoreUnit().raw() + ")"));
-        });
+        List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
+        headers.addAll(appendHeader(layout.axisKeys()));
+        units.forEach((name, unit) -> headers.add(renderTheme.header().on(name + " (" + unit + ")")));
 
         Table table = Clique.table(tableType).headers(headers);
 
-        for (int i = 0; i < variants.size(); i++) {
-            List<String> row = new ArrayList<>();
-            for (String key : group.paramKeys()) row.add(variants.get(i).params().getOrDefault(key, ""));
+        boolean firstBlock = true;
+        for (List<BenchmarkVariantResult> block : layout.blocks()) {
+            if (!firstBlock) table.row(new ArrayList<>(Collections.nCopies(headers.size(), "")));
+            firstBlock = false;
 
-            for (Map.Entry<String, List<GroupRole>> e : byName.entrySet()) {
-                GroupRole c = e.getValue().get(i);
-                if (c == null) { row.add(NO_RATIO); continue; }
-                int p = positions.get(e.getKey())[i];
-                row.add(formatCell(c.score(), analyses.get(e.getKey()).verdict(p)));
+            Map<String, Analysis> analyses = new HashMap<>();
+            for (String name : units.keySet()) analyses.put(name, counterAnalysis(ctx, block, name));
+
+            for (int i = 0; i < block.size(); i++) {
+                BenchmarkVariantResult v = block.get(i);
+                List<String> row = new ArrayList<>();
+                addParamCells(row, ctx, v, layout.scaling() || i == 0, true, false);
+
+                for (String name : units.keySet()) {
+                    GroupRole c = counterOf(v, name);
+                    row.add(c == null ? NO_RATIO : formatCell(c.score(), analyses.get(name).verdict(i)));
+                }
+                table.row(row);
             }
-            table.row(row);
         }
         return table;
-    }
-
-    private static String counterDisplayName(String name) {
-        return name.startsWith("·") ? name.substring(1) : name;
     }
 
     // ------------------------------------------------------------------ formatting
@@ -436,7 +430,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         if (min >= 100) return 2;
         if (min >= 1) return 3;
         if (min >= 0.01) return 4;
-        return 6;
+        // Tiny scores, such as nanoseconds reported in s/op: keep four significant digits instead of printing 0.000000.
+        return Math.min(15, 3 - (int) Math.floor(Math.log10(min)));
     }
 
     private static double minPositive(double current, double value) {

@@ -14,6 +14,7 @@ public final class ColorEngine {
         BEST,     // best score, and clearly distinguishable from at least one other
         TIED,     // interval overlaps the best one: can't tell them apart
         WORST,    // clearly worse than best, and in the worst tier
+        UNKNOWN,  // JMH reported no error for it or for the best score, so the gap proves nothing
         NEUTRAL
     }
 
@@ -27,7 +28,10 @@ public final class ColorEngine {
         }
     }
 
-
+    /**
+     * @param errors one entry per score, where a null or non-finite entry means JMH could not measure the error
+     *               (too few iterations). Pass a null list for values that never carry one, such as percentiles.
+     */
     public static Analysis analyze(List<Double> scores, List<Double> errors, ScoreUnit.Kind kind) {
         int n = scores.size();
         Verdict[] verdicts = new Verdict[n];
@@ -47,6 +51,7 @@ public final class ColorEngine {
         if (best == -1) return wrap(verdicts, ratios);
 
         double bestScore = scores.get(best);
+        boolean bestIsKnown = errorKnown(errors, best);
         boolean[] tiedWithBest = new boolean[n];
         int worst = -1;
 
@@ -56,6 +61,11 @@ public final class ColorEngine {
 
             if (v > 0 && bestScore > 0) ratios[i] = higherIsBetter ? bestScore / v : v / bestScore;
 
+            if (!bestIsKnown || !errorKnown(errors, i)) {
+                verdicts[i] = Verdict.UNKNOWN;
+                continue;
+            }
+
             tiedWithBest[i] = overlaps(scores, errors, best, i);
             if (!tiedWithBest[i] && (worst == -1 || (higherIsBetter ? v < scores.get(worst) : v > scores.get(worst)))) {
                 worst = i;
@@ -63,12 +73,12 @@ public final class ColorEngine {
         }
 
         if (worst == -1) {
-            for (int i = 0; i < n; i++) if (Double.isFinite(scores.get(i))) verdicts[i] = Verdict.TIED;
+            for (int i = 0; i < n; i++) if (tiedWithBest[i]) verdicts[i] = Verdict.TIED;
             return wrap(verdicts, ratios);
         }
 
         for (int i = 0; i < n; i++) {
-            if (!Double.isFinite(scores.get(i))) continue;
+            if (!Double.isFinite(scores.get(i)) || verdicts[i] == Verdict.UNKNOWN) continue;
             if (i == best) verdicts[i] = Verdict.BEST;
             else if (tiedWithBest[i]) verdicts[i] = Verdict.TIED;
             else if (overlaps(scores, errors, worst, i)) verdicts[i] = Verdict.WORST;
@@ -82,9 +92,13 @@ public final class ColorEngine {
     }
 
     private static double error(List<Double> errors, int i) {
-        if (errors == null) return 0;
+        return errors == null ? 0 : errors.get(i);
+    }
+
+    private static boolean errorKnown(List<Double> errors, int i) {
+        if (errors == null) return true;
         Double e = errors.get(i);
-        return e == null || !Double.isFinite(e) ? 0 : e;
+        return e != null && Double.isFinite(e);
     }
 
     private static Analysis wrap(Verdict[] verdicts, Double[] ratios) {
@@ -96,7 +110,7 @@ public final class ColorEngine {
             case BEST -> renderTheme.best().on(cellText);
             case TIED -> renderTheme.tie().on(cellText);
             case WORST -> renderTheme.worst().on(cellText);
-            case NEUTRAL -> cellText;
+            case NEUTRAL, UNKNOWN -> cellText;
         };
     }
 }
