@@ -1,76 +1,102 @@
 package io.github.kusoroadeolu.jmhpretty.engine;
 
-import io.github.kusoroadeolu.jmhpretty.model.Mode;
 import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
+import io.github.kusoroadeolu.jmhpretty.model.ScoreUnit;
 
+import java.util.Arrays;
 import java.util.List;
-
 
 public final class ColorEngine {
 
-    private static final double BEST_TOLERANCE_RATIO = 0.1;
-    private static final double WORST_TOLERANCE_RATIO = 0.5;
-
     private ColorEngine() {}
 
-    public enum Verdict { BEST, WORST, NEUTRAL}
+    public enum Verdict {
+        BEST,     // best score, and clearly distinguishable from at least one other
+        TIED,     // interval overlaps the best one: can't tell them apart
+        WORST,    // clearly worse than best, and in the worst tier
+        NEUTRAL
+    }
 
-    public static Result relativeVerdicts(List<Double> scores, Mode mode) {
-        if (scores.size() < 2) return Result.NONE;
+    public record Analysis(List<Verdict> verdicts, List<Double> ratios) {
+        public Verdict verdict(int index) {
+            return verdicts.get(index);
+        }
 
-        boolean higherIsBetter = mode.higherIsBetter();
+        public Double ratio(int index) {
+            return ratios.get(index);
+        }
+    }
 
-        int bestIdx = -1, worstIdx = -1;
-        for (int i = 0; i < scores.size(); i++) {
+
+    public static Analysis analyze(List<Double> scores, List<Double> errors, ScoreUnit.Kind kind) {
+        int n = scores.size();
+        Verdict[] verdicts = new Verdict[n];
+        Double[] ratios = new Double[n];
+        Arrays.fill(verdicts, Verdict.NEUTRAL);
+
+        if (n < 2 || kind == ScoreUnit.Kind.NONE) return wrap(verdicts, ratios);
+
+        boolean higherIsBetter = kind == ScoreUnit.Kind.THROUGHPUT;
+
+        int best = -1;
+        for (int i = 0; i < n; i++) {
             double v = scores.get(i);
-            if (v <= 0) continue;
+            if (!Double.isFinite(v)) continue;
+            if (best == -1 || (higherIsBetter ? v > scores.get(best) : v < scores.get(best))) best = i;
+        }
+        if (best == -1) return wrap(verdicts, ratios);
 
-            if (bestIdx == -1 || (higherIsBetter ? v > scores.get(bestIdx) : v < scores.get(bestIdx))) bestIdx = i;
-            if (worstIdx == -1 || (higherIsBetter ? v < scores.get(worstIdx) : v > scores.get(worstIdx))) worstIdx = i;
+        double bestScore = scores.get(best);
+        boolean[] tiedWithBest = new boolean[n];
+        int worst = -1;
 
+        for (int i = 0; i < n; i++) {
+            double v = scores.get(i);
+            if (!Double.isFinite(v)) continue;
+
+            if (v > 0 && bestScore > 0) ratios[i] = higherIsBetter ? bestScore / v : v / bestScore;
+
+            tiedWithBest[i] = overlaps(scores, errors, best, i);
+            if (!tiedWithBest[i] && (worst == -1 || (higherIsBetter ? v < scores.get(worst) : v > scores.get(worst)))) {
+                worst = i;
+            }
         }
 
-        if (bestIdx == -1 || bestIdx == worstIdx) return Result.NONE;
+        if (worst == -1) {
+            for (int i = 0; i < n; i++) if (Double.isFinite(scores.get(i))) verdicts[i] = Verdict.TIED;
+            return wrap(verdicts, ratios);
+        }
 
-        return new Result(bestIdx, worstIdx);
+        for (int i = 0; i < n; i++) {
+            if (!Double.isFinite(scores.get(i))) continue;
+            if (i == best) verdicts[i] = Verdict.BEST;
+            else if (tiedWithBest[i]) verdicts[i] = Verdict.TIED;
+            else if (overlaps(scores, errors, worst, i)) verdicts[i] = Verdict.WORST;
+        }
+
+        return wrap(verdicts, ratios);
     }
 
-    public record Result(int bestIndex, int worstIndex) {
-
-        public static final Result NONE = new Result(-1, -1);
-
-        boolean isNone() {
-            return this == Result.NONE;
-        }
-
-        public Verdict verdictFor(int index) {
-            if (index == bestIndex) return Verdict.BEST;
-            if (index == worstIndex) return Verdict.WORST;
-            return Verdict.NEUTRAL;
-        }
+    private static boolean overlaps(List<Double> scores, List<Double> errors, int a, int b) {
+        return Math.abs(scores.get(a) - scores.get(b)) <= error(errors, a) + error(errors, b);
     }
 
-    // Wraps already-formatted cell text in Clique markup per verdict. Neutral is untouched.
+    private static double error(List<Double> errors, int i) {
+        if (errors == null) return 0;
+        Double e = errors.get(i);
+        return e == null || !Double.isFinite(e) ? 0 : e;
+    }
+
+    private static Analysis wrap(Verdict[] verdicts, Double[] ratios) {
+        return new Analysis(Arrays.asList(verdicts), Arrays.asList(ratios));
+    }
+
     public static String applyMarkup(String cellText, Verdict verdict, RenderTheme renderTheme) {
         return switch (verdict) {
             case BEST -> renderTheme.best().on(cellText);
+            case TIED -> renderTheme.tie().on(cellText);
             case WORST -> renderTheme.worst().on(cellText);
             case NEUTRAL -> cellText;
         };
     }
-
-
-    public static Verdict verdict(double rawValue, Result result, List<Double> scores) {
-        if (rawValue <= 0 || result.isNone()) return Verdict.NEUTRAL;
-
-        double bestScore = scores.get(result.bestIndex());
-        double worstScore = scores.get(result.worstIndex());
-
-        if (rawValue == bestScore) return Verdict.BEST;
-        if (rawValue == worstScore) return Verdict.WORST;
-
-        return Verdict.NEUTRAL;
-    }
-
-
 }

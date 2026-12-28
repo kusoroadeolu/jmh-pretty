@@ -10,7 +10,8 @@ public record BenchmarkVariantResult(
         Double error,                 // null on "NaN" or absent field
         ScoreUnit scoreUnit,
         PercentileSet percentiles,    // always present; degenerate for thrpt/avgt/ss
-        List<GroupRole> roles         // empty for normal benchmarks
+        List<GroupRole> roles,        // empty for normal benchmarks
+        List<GroupRole> counters      // profiler metrics and @AuxCounters; never null, usually empty
 ) {
     public boolean isGroupBenchmark() {
         return roles != null && !roles.isEmpty();

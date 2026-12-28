@@ -4,7 +4,7 @@ import io.github.kusoroadeolu.clique.Clique;
 import io.github.kusoroadeolu.clique.style.Ink;
 
 public record RenderTheme(
-        Ink best, Ink worst, Ink header, Ink title,
+        Ink best, Ink tie, Ink worst, Ink header, Ink title,
         Ink aggregate, Ink legend
 ) {
     private static final Ink BASE = new Ink();
@@ -14,19 +14,9 @@ public record RenderTheme(
     public static final RenderTheme NONE = noneTheme();
 
     private static RenderTheme noneTheme() {
-
         Ink base = BASE;
-
-        return new RenderTheme(
-                base,
-                base,
-                base,
-                base,
-                base,
-                base
-        );
+        return new RenderTheme(base, base, base, base, base, base, base);
     }
-
 
     private static RenderTheme defaultTheme() {
         Clique.registerTheme("nord");
@@ -35,6 +25,7 @@ public record RenderTheme(
 
         return new RenderTheme(
                 bold.of("nord_green"),
+                base.of("nord_yellow"),   // verify this name exists in Clique's nord theme
                 bold.of("nord_red"),
                 bold.of("nord_frost1"),
                 bold.of("nord_snow"),

@@ -46,7 +46,6 @@ public final class RawResultMapper {
         }
         JsonArray entries = root.getAsJsonArray();
 
-        // benchmarkName -> ordered params keys (first-encountered) + variants
         SequencedMap<String, List<String>> paramKeysByBenchmark = new LinkedHashMap<>();
         SequencedMap<String, List<BenchmarkVariantResult>> variantsByBenchmark = new LinkedHashMap<>();
 
@@ -73,12 +72,19 @@ public final class RawResultMapper {
             double score = requiredDouble(primary, SCORE);
             Double error = optionalDouble(primary, SCORE_ERROR);
             ScoreUnit scoreUnit = ScoreUnit.parse(requiredString(primary, SCORE_UNIT));
+
             PercentileSet percentiles = parsePercentiles(primary.getAsJsonObject(SCORE_PERCENTILES), score);
 
-            List<GroupRole> roles = parseSecondaryMetrics(obj.getAsJsonObject(SECONDARY_METRICS));
+            List<GroupRole> secondary = parseSecondaryMetrics(obj.getAsJsonObject(SECONDARY_METRICS));
+            List<GroupRole> roles = new ArrayList<>();
+            List<GroupRole> counters = new ArrayList<>();
+            for (GroupRole r : secondary) {
+                if (r.scoreUnit().raw().equalsIgnoreCase(scoreUnit.raw())) roles.add(r);
+                else counters.add(r);
+            }
 
             BenchmarkVariantResult variant = new BenchmarkVariantResult(
-                    params, mode, score, error, scoreUnit, percentiles, roles
+                    params, mode, score, error, scoreUnit, percentiles, roles, counters
             );
 
             variantsByBenchmark.computeIfAbsent(benchmarkName, k -> new ArrayList<>())
@@ -116,22 +122,21 @@ public final class RawResultMapper {
     }
 
     private static List<GroupRole> parseSecondaryMetrics(JsonObject secondaryObj) {
-        if (secondaryObj == null || secondaryObj.entrySet().isEmpty()) {
-            return List.of();
-        }
-        List<GroupRole> roles = new ArrayList<>();
-        for (Map.Entry<String, JsonElement> e : secondaryObj.entrySet()) {
-            String roleName = e.getKey();
-            if (isRedundantPercentileDump(roleName) || isJfr(roleName)) continue;
+        if (secondaryObj == null || secondaryObj.entrySet().isEmpty()) return List.of();
 
-            JsonObject roleObj = e.getValue().getAsJsonObject();
-            double score = requiredDouble(roleObj, SCORE);
-            Double error = optionalDouble(roleObj, SCORE_ERROR);
-            ScoreUnit scoreUnit = ScoreUnit.parse(requiredString(roleObj, SCORE_UNIT));
-            PercentileSet percentiles = parsePercentiles(roleObj.getAsJsonObject(SCORE_PERCENTILES), score);
-            roles.add(new GroupRole(roleName, score, error, scoreUnit, percentiles));
+        List<GroupRole> out = new ArrayList<>();
+        for (Map.Entry<String, JsonElement> e : secondaryObj.entrySet()) {
+            String name = e.getKey();
+            if (isRedundantPercentileDump(name) || isJfr(name)) continue;
+
+            JsonObject obj = e.getValue().getAsJsonObject();
+            double score = requiredDouble(obj, SCORE);
+            Double error = optionalDouble(obj, SCORE_ERROR);
+            ScoreUnit unit = ScoreUnit.parse(requiredString(obj, SCORE_UNIT));
+            PercentileSet percentiles = parsePercentiles(obj.getAsJsonObject(SCORE_PERCENTILES), score);
+            out.add(new GroupRole(name, score, error, unit, percentiles));
         }
-        return roles;
+        return out;
     }
 
     private static PercentileSet parsePercentiles(JsonObject percentilesObj, double fallbackScore) {

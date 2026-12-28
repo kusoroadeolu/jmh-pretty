@@ -6,7 +6,10 @@ import io.github.kusoroadeolu.jmhpretty.model.ParsedRun;
 import io.github.kusoroadeolu.jmhpretty.model.RenderTheme;
 import io.github.kusoroadeolu.jmhpretty.utils.FileUtils;
 
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 
 public class JmhPrettyPrinter {
     private final ResultRenderer builder;
@@ -28,12 +31,26 @@ public class JmhPrettyPrinter {
 
     public static class Builder {
         private boolean verbose = false;
+        private boolean showCounters = false;
+        private final Set<String> compareBy = new LinkedHashSet<>();
         private RenderTheme renderTheme;
 
         private Builder() {}
 
         public Builder verbose() {
             this.verbose = true;
+            return this;
+        }
+
+        /** Also print a table with every profiler metric / aux counter besides the headline allocation column. */
+        public Builder showCounters() {
+            this.showCounters = true;
+            return this;
+        }
+
+        /** Force which @Param keys are the comparison axis instead of auto-detecting non-numeric ones. */
+        public Builder compareBy(String... paramKeys) {
+            compareBy.addAll(Arrays.asList(paramKeys));
             return this;
         }
 
@@ -44,10 +61,8 @@ public class JmhPrettyPrinter {
 
         public JmhPrettyPrinter build() {
             RenderTheme theme = renderTheme == null ? RenderTheme.DEFAULT : renderTheme;
-            return new JmhPrettyPrinter(new ResultRenderer(verbose, theme));
+            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, theme));
         }
-
-
     }
 
     private static void clearScreen() {

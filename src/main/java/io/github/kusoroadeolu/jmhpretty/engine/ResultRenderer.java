@@ -2,20 +2,46 @@ package io.github.kusoroadeolu.jmhpretty.engine;
 
 import io.github.kusoroadeolu.clique.Clique;
 import io.github.kusoroadeolu.clique.components.Table;
+import io.github.kusoroadeolu.clique.configuration.CellAlign;
 import io.github.kusoroadeolu.clique.configuration.FrameAlign;
+import io.github.kusoroadeolu.clique.configuration.TableConfiguration;
 import io.github.kusoroadeolu.clique.configuration.TableType;
-import io.github.kusoroadeolu.jmhpretty.engine.ColorEngine.Result;
+import io.github.kusoroadeolu.jmhpretty.engine.ColorEngine.Analysis;
 import io.github.kusoroadeolu.jmhpretty.engine.ColorEngine.Verdict;
 import io.github.kusoroadeolu.jmhpretty.model.*;
 
 import java.util.*;
 
+/**
+ * Layout rules:
+ * <ul>
+ *   <li>Params with several non-numeric values (impl=HASH|TREE) are the <b>comparison axis</b>;
+ *       numeric params (size, threads) are <b>scale</b> params that stay fixed inside a block.</li>
+ *   <li>Rows are only compared inside a block (same scale params), never across blocks.</li>
+ *   <li>With no comparison axis there is nothing to rank, so nothing is colored and the
+ *       "vs first" column shows how the score changes relative to the first row.</li>
+ * </ul>
+ */
+public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> compareBy, RenderTheme renderTheme) {
 
-public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
-
-    private static final String N_A = dim("NaN");
+    private static final String NO_RATIO = dim("—");
     private static final String AGGREGATE_ROLE_LABEL = "aggregate";
+    private static final String HEADLINE_COUNTER = "·gc.alloc.rate.norm";
     private static final String FOOTER = buildFooter();
+
+    public ResultRenderer {
+        compareBy = compareBy == null ? Set.of() : Set.copyOf(compareBy);
+    }
+
+    private record Layout(List<String> fixedKeys, List<String> axisKeys, List<List<BenchmarkVariantResult>> blocks) {
+        boolean scaling() { return axisKeys.isEmpty(); }
+    }
+
+    private record Ctx(Layout layout, boolean showAlloc, boolean showPercentiles, int dp) {}
+
+    /** Verdicts for the score column plus one analysis per percentile column. */
+    private record Comparison(Analysis score, List<Analysis> percentiles, boolean scaling,
+                              double baseline, ScoreUnit.Kind kind) {}
 
     public void renderOutput(ParsedRun run, TableType tableType, boolean appendFrame) {
         System.out.print(buildOutput(run, tableType, appendFrame));
@@ -25,184 +51,371 @@ public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
     public String buildOutput(ParsedRun run, TableType tableType, boolean appendFrame) {
         StringBuilder sb = new StringBuilder();
 
-        sb.append(
-                "%s = %s, %s = %s".formatted(
-                renderTheme.best().on("green"),
-                renderTheme.legend().on("fastest/best"),
-                renderTheme.worst().on("red"),
-                renderTheme.legend().on("slowest/worst")
-                )
-        ).append(System.lineSeparator())
-         .append(System.lineSeparator()); // blank line before the table
-
+        sb.append("%s = %s, %s = %s, %s = %s".formatted(
+                        renderTheme.best().on("green"), renderTheme.legend().on("fastest/best"),
+                        renderTheme.tie().on("yellow"), renderTheme.legend().on("within error of best"),
+                        renderTheme.worst().on("red"), renderTheme.legend().on("slowest/worst")))
+                .append(System.lineSeparator())
+                .append(renderTheme.legend().on("vs best: x slower than the best row in its block (≈ = score ± error overlap)"))
+                .append(System.lineSeparator())
+                .append(System.lineSeparator());
 
         for (BenchmarkGroup group : run.groups()) {
-            Table table;
-            if (isGroupBenchmark(group)) table = buildGroupBenchmark(group, tableType);
-            else table = buildNormalGroup(group, tableType);
+            Table table = buildTable(group, tableType);
             if (appendFrame) sb.append(buildFrame(group.benchmarkName(), table));
             else sb.append(table.get());
             sb.append(System.lineSeparator());
+
+            if (showCounters) {
+                Table counters = buildCounterTable(group, tableType);
+                if (counters != null) {
+                    if (appendFrame) sb.append(buildFrame(group.benchmarkName() + " (counters)", counters));
+                    else sb.append(counters.get());
+                    sb.append(System.lineSeparator());
+                }
+            }
         }
 
         return sb.toString();
     }
 
-
     private boolean isGroupBenchmark(BenchmarkGroup group) {
         return group.variants().stream().anyMatch(BenchmarkVariantResult::isGroupBenchmark);
     }
 
-    // Normal benchmarks (no @Group)
-    private Table buildNormalGroup(BenchmarkGroup group, TableType tableType) {
+    // ------------------------------------------------------------------ layout
+
+    private Layout layout(BenchmarkGroup group) {
+        List<String> keys = group.paramKeys();
         List<BenchmarkVariantResult> variants = group.variants();
-        Mode mode = variants.getFirst().mode();
-        boolean higherIsBetter = mode.higherIsBetter();
-        boolean showPercentiles = mode.showsPercentiles();
 
-        List<String> headers = initHeaders(group.paramKeys(), showPercentiles, false);
+        List<String> axis = new ArrayList<>();
+        for (String k : keys) if (compareBy.contains(k)) axis.add(k);
 
-        // relative coloring pass over scores (mode-aware)
-        List<Double> scores;
-
-        if (higherIsBetter) scores = variants.stream().map(BenchmarkVariantResult::score).toList();
-        else {
-            var combined = variants.stream()
-                    .map(BenchmarkVariantResult::percentiles)
-                    .map(ps -> verbose ? ps.toVerboseArray() : ps.toDefaultArray())
-                    .flatMapToDouble(Arrays::stream)
-                    .toArray();
-
-            scores = Arrays.stream(combined).boxed().toList();
+        if (axis.isEmpty()) {
+            for (String k : keys) {
+                Set<String> values = new LinkedHashSet<>();
+                for (BenchmarkVariantResult v : variants) values.add(v.params().getOrDefault(k, ""));
+                if (values.size() > 1 && !allNumeric(values)) axis.add(k);
+            }
         }
 
-        Result relative = ColorEngine.relativeVerdicts(scores, mode);
+        List<String> fixed = new ArrayList<>(keys);
+        fixed.removeAll(axis);
 
-        Table table = Clique.table(tableType)
-                .headers(headers);
+        if (axis.isEmpty()) return new Layout(fixed, axis, List.of(variants));
 
-        for (int i = 0; i < variants.size(); i++) {
-            BenchmarkVariantResult v = variants.get(i);
+        Map<List<String>, List<BenchmarkVariantResult>> blocks = new LinkedHashMap<>();
+        for (BenchmarkVariantResult v : variants) {
+            List<String> key = fixed.stream().map(k -> v.params().getOrDefault(k, "")).toList();
+            blocks.computeIfAbsent(key, k -> new ArrayList<>()).add(v);
+        }
+        return new Layout(fixed, axis, new ArrayList<>(blocks.values()));
+    }
+
+    private static boolean allNumeric(Collection<String> values) {
+        for (String s : values) {
+            try {
+                Double.parseDouble(s.trim());
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ main table
+
+    private Table buildTable(BenchmarkGroup group, TableType tableType) {
+        List<BenchmarkVariantResult> all = group.variants();
+        BenchmarkVariantResult first = all.getFirst();
+        boolean isGroup = isGroupBenchmark(group);
+        Layout layout = layout(group);
+        boolean showAlloc = all.stream().anyMatch(v -> counterOf(v, HEADLINE_COUNTER) != null);
+        boolean showPercentiles = first.mode().showsPercentiles();
+        Ctx ctx = new Ctx(layout, showAlloc, showPercentiles, decimalsFor(all));
+
+        List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
+        headers.addAll(appendHeader(layout.axisKeys()));
+        if (isGroup) headers.add(renderTheme.header().on("Role"));
+
+        int firstNumericCol = headers.size();
+        headers.add(renderTheme.header().on("Score (" + first.scoreUnit().raw() + ")"));
+        headers.add(renderTheme.header().on(layout.scaling() ? "vs first" : "vs best"));
+
+        if (showAlloc) {
+            String unit = all.stream().map(v -> counterOf(v, HEADLINE_COUNTER)).filter(Objects::nonNull)
+                    .map(c -> c.scoreUnit().raw()).findFirst().orElse("B/op");
+            headers.add(renderTheme.header().on("alloc (" + unit + ")"));
+        }
+        if (showPercentiles) headers.addAll(appendHeader(createPercentileHeaders(verbose)));
+
+        var config = TableConfiguration.builder();
+        for (int c = firstNumericCol; c < headers.size(); c++) config = config.columnAlignment(c, CellAlign.RIGHT);
+        Table table = Clique.table(tableType, config.build()).headers(headers);
+
+        boolean firstBlock = true;
+        for (List<BenchmarkVariantResult> block : layout.blocks()) {
+            // Clique tables have no row dividers, so blocks are separated by a blank row.
+            if (!firstBlock && !layout.scaling()) table.row(new ArrayList<>(Collections.nCopies(headers.size(), "")));
+            firstBlock = false;
+
+            if (isGroup) renderGroupBlock(table, ctx, block);
+            else renderNormalBlock(table, ctx, block);
+        }
+
+        return table;
+    }
+
+    private void renderNormalBlock(Table table, Ctx ctx, List<BenchmarkVariantResult> block) {
+        boolean scaling = ctx.layout().scaling();
+
+        Comparison cmp = compare(
+                block.stream().map(BenchmarkVariantResult::score).toList(),
+                block.stream().map(BenchmarkVariantResult::error).toList(),
+                block.stream().map(BenchmarkVariantResult::percentiles).toList(),
+                block.getFirst().scoreUnit().kind(),
+                ctx.showPercentiles(), scaling);
+
+        Analysis alloc = ctx.showAlloc() ? allocAnalysis(ctx, block) : null;
+
+        for (int i = 0; i < block.size(); i++) {
+            BenchmarkVariantResult v = block.get(i);
             List<String> row = new ArrayList<>();
 
-            for (String key : group.paramKeys()) {
-                row.add(v.params().getOrDefault(key, ""));
-            }
-
-            Verdict scoreVerdict = higherIsBetter ? relative.verdictFor(i) : Verdict.NEUTRAL;
-            row.add(formatCell(v.score(), scoreVerdict));
-            row.add(v.error() == null ? N_A : dim("± ") + formatTo3dp(v.error()));
-
-            if (showPercentiles) {
-                PercentileSet p = v.percentiles();
-                double[] array = verbose ? p.toVerboseArray() : p.toDefaultArray();
-                 for (double value : array){
-                    Verdict verdict = verdict(value, relative, scores);
-                    row.add(formatCell(value, verdict));
-                }
-            }
-
-            row.add(dim(v.scoreUnit().raw()));
+            addParamCells(row, ctx, v, scaling || i == 0, true, false);
+            row.add(scoreCell(v.score(), v.error(), cmp.score().verdict(i), ctx.dp()));
+            row.add(vsCell(cmp, i, v.score()));
+            if (ctx.showAlloc()) row.add(allocCell(counterOf(v, HEADLINE_COUNTER), alloc.verdict(i)));
+            if (ctx.showPercentiles()) addPercentileCells(row, v.percentiles(), cmp, i, ctx.dp());
             table.row(row);
         }
-
-        return table;
     }
 
-    private Table buildGroupBenchmark(BenchmarkGroup group, TableType tableType) {
-        Mode mode = group.variants().getFirst().mode();
-        boolean showPercentiles = mode.showsPercentiles();
-        List<String> headers = initHeaders(group.paramKeys(), showPercentiles, true);
-        Table table = Clique.table(tableType)
-                .headers(headers);
+    private void renderGroupBlock(Table table, Ctx ctx, List<BenchmarkVariantResult> block) {
+        boolean scaling = ctx.layout().scaling();
 
-        Map<String, List<Double>> scoresByRole = groupScoresByRole(mode, group, verbose);
-
-        Map<String, Result> relativeResults = new HashMap<>();
-        for (Map.Entry<String, List<Double>> entry : scoresByRole.entrySet()) {
-            Result r = ColorEngine.relativeVerdicts(entry.getValue(), mode);
-            relativeResults.put(entry.getKey(), r);
+        // role name -> that role's result from each variant in this block, in order
+        Map<String, List<GroupRole>> rolesByName = new LinkedHashMap<>();
+        for (BenchmarkVariantResult v : block) {
+            for (GroupRole role : v.roles()) {
+                rolesByName.computeIfAbsent(role.name(), k -> new ArrayList<>()).add(role);
+            }
         }
 
+        Map<String, Comparison> comparisons = new HashMap<>();
+        rolesByName.forEach((name, roles) -> comparisons.put(name, compare(
+                roles.stream().map(GroupRole::score).toList(),
+                roles.stream().map(GroupRole::error).toList(),
+                roles.stream().map(GroupRole::percentiles).toList(),
+                roles.getFirst().scoreUnit().kind(),
+                ctx.showPercentiles(), scaling)));
 
-        for (BenchmarkVariantResult variant : group.variants()) {
-            List<String> paramCells = new ArrayList<>();
-            for (String key : group.paramKeys()) {
-                paramCells.add(variant.params().getOrDefault(key, ""));
-            }
+        Map<String, Integer> cursor = new HashMap<>();
 
-            // Relative coloring scoped to this param combo's roles only.
-            List<GroupRole> roles = variant.roles();
+        for (int i = 0; i < block.size(); i++) {
+            BenchmarkVariantResult v = block.get(i);
+            boolean firstRowOfVariant = true;
 
-            for (GroupRole role : roles) {
-                List<Double> roleScores = scoresByRole.get(role.name());
-                Result relative = relativeResults.get(role.name());
-                List<String> row = new ArrayList<>(paramCells);
+            for (GroupRole role : v.roles()) {
+                int pos = cursor.merge(role.name(), 1, Integer::sum) - 1;
+                Comparison cmp = comparisons.get(role.name());
+
+                List<String> row = new ArrayList<>();
+                addParamCells(row, ctx, v, scaling ? firstRowOfVariant : (i == 0 && firstRowOfVariant), firstRowOfVariant, false);
                 row.add(role.name());
-
-                row.add(formatCell(role.score(), verdict(role.score(), relative, roleScores)));
-                row.add(role.error() == null ? N_A : dim("± ") + formatTo3dp(role.error()));
-
-                if (showPercentiles)
-                    appendPercentileCells(row, role.percentiles(), relative, roleScores);
-
-                row.add(role.scoreUnit().raw());
+                row.add(scoreCell(role.score(), role.error(), cmp.score().verdict(pos), ctx.dp()));
+                row.add(vsCell(cmp, pos, role.score()));
+                if (ctx.showAlloc()) row.add("");
+                if (ctx.showPercentiles()) addPercentileCells(row, role.percentiles(), cmp, pos, ctx.dp());
                 table.row(row);
+                firstRowOfVariant = false;
             }
 
-            // Aggregate row: always last in its combo's block, never colored, though made dim and italicized to distinguish it from other rows.
-            List<String> aggRow = new ArrayList<>(paramCells.stream().map(ResultRenderer::italicize).toList());
-            aggRow.add(italicize(AGGREGATE_ROLE_LABEL));
-            aggRow.add(italicize(formatTo3dp(variant.score())));
+            // Aggregate row: last in its variant's block, never colored, dimmed + italic.
+            List<String> agg = new ArrayList<>();
+            addParamCells(agg, ctx, v, scaling ? firstRowOfVariant : (i == 0 && firstRowOfVariant), firstRowOfVariant, true);
+            agg.add(italicize(AGGREGATE_ROLE_LABEL));
+            agg.add(italicize(num(v.score(), ctx.dp()) + " ± " + (v.error() == null ? "NaN" : num(v.error(), ctx.dp()))));
+            agg.add("");
+            if (ctx.showAlloc()) {
+                GroupRole c = counterOf(v, HEADLINE_COUNTER);
+                agg.add(c == null ? "" : italicize(plainNum(c.score())));
+            }
+            if (ctx.showPercentiles()) {
+                for (double pv : percentileArray(v.percentiles())) agg.add(italicize(num(pv, ctx.dp())));
+            }
+            table.row(agg);
+        }
+    }
 
-            String errorString = variant.error() == null ? italicize(N_A) : italicize("± ") + italicize(formatTo3dp(variant.error()));
-            aggRow.add(errorString);
+    // ------------------------------------------------------------------ cells
 
-            if (showPercentiles) appendPercentileCellsAggregate(aggRow, variant.percentiles());
-            aggRow.add(italicize(roles.getFirst().scoreUnit().raw()));
-            table.row(aggRow);
+    private void addParamCells(List<String> row, Ctx ctx, BenchmarkVariantResult v,
+                               boolean showFixed, boolean showAxis, boolean italic) {
+        for (String k : ctx.layout().fixedKeys()) row.add(paramCell(v, k, showFixed, italic));
+        for (String k : ctx.layout().axisKeys()) row.add(paramCell(v, k, showAxis, italic));
+    }
+
+    private static String paramCell(BenchmarkVariantResult v, String key, boolean show, boolean italic) {
+        if (!show) return "";
+        String s = v.params().getOrDefault(key, "");
+        return italic ? italicize(s) : s;
+    }
+
+    /** "52,310.4 ± 410.2": score colored by verdict, error dimmed. */
+    private String scoreCell(double score, Double error, Verdict verdict, int dp) {
+        String errorText = error == null ? "NaN" : num(error, dp);
+        return ColorEngine.applyMarkup(num(score, dp), verdict, renderTheme) + dim(" ± " + errorText);
+    }
+
+    private String vsCell(Comparison cmp, int pos, double score) {
+        if (cmp.scaling()) return scalingCell(score, cmp.baseline(), cmp.kind());
+        return formatRatio(cmp.score(), pos);
+    }
+
+    private String scalingCell(double score, double baseline, ScoreUnit.Kind kind) {
+        if (kind == ScoreUnit.Kind.NONE || !(score > 0) || !(baseline > 0)) return NO_RATIO;
+        double f = kind == ScoreUnit.Kind.THROUGHPUT ? score / baseline : baseline / score; // > 1 = faster than first row
+        if (Math.abs(f - 1) < 0.005) return dim("1.00x");
+        return dim(f > 1
+                ? String.format(Locale.ROOT, "+%.2fx", f)
+                : String.format(Locale.ROOT, "-%.2fx", 1 / f));
+    }
+
+    String formatRatio(Analysis analysis, int pos) {
+        Double ratio = analysis.ratio(pos);
+        if (ratio == null) return NO_RATIO;
+
+        Verdict verdict = analysis.verdict(pos);
+        String text = switch (verdict) {
+            case BEST -> "1.00x";
+            case TIED -> String.format(Locale.ROOT, "≈%.2fx", ratio);
+            default -> String.format(Locale.ROOT, "%.2fx slower", ratio);
+        };
+        return ColorEngine.applyMarkup(text, verdict, renderTheme);
+    }
+
+    private void addPercentileCells(List<String> row, PercentileSet p, Comparison cmp, int pos, int dp) {
+        double[] array = percentileArray(p);
+        for (int c = 0; c < array.length; c++) {
+            Verdict v = cmp.percentiles().get(c).verdict(pos);
+            if (v == Verdict.TIED) v = Verdict.NEUTRAL; // ties in a percentile column are just noise
+            row.add(ColorEngine.applyMarkup(num(array[c], dp), v, renderTheme));
+        }
+    }
+
+    private String allocCell(GroupRole counter, Verdict verdict) {
+        if (counter == null) return NO_RATIO;
+        return ColorEngine.applyMarkup(plainNum(counter.score()), verdict, renderTheme);
+    }
+
+    private Analysis allocAnalysis(Ctx ctx, List<BenchmarkVariantResult> block) {
+        List<Double> scores = new ArrayList<>();
+        List<Double> errors = new ArrayList<>();
+        ScoreUnit.Kind kind = ScoreUnit.Kind.NONE;
+
+        for (BenchmarkVariantResult v : block) {
+            GroupRole c = counterOf(v, HEADLINE_COUNTER);
+            scores.add(c == null ? Double.NaN : c.score());
+            errors.add(c == null ? null : c.error());
+            if (c != null && kind == ScoreUnit.Kind.NONE) kind = c.scoreUnit().kind();
+        }
+        return ColorEngine.analyze(scores, errors, ctx.layout().scaling() ? ScoreUnit.Kind.NONE : kind);
+    }
+
+    private static GroupRole counterOf(BenchmarkVariantResult v, String name) {
+        if (v.counters() == null) return null;
+        return v.counters().stream().filter(c -> c.name().equals(name)).findFirst().orElse(null);
+    }
+
+    // ------------------------------------------------------------------ comparison
+
+    private Comparison compare(List<Double> scores, List<Double> errors, List<PercentileSet> percentiles,
+                               ScoreUnit.Kind kind, boolean showPercentiles, boolean scaling) {
+        ScoreUnit.Kind analysisKind = scaling ? ScoreUnit.Kind.NONE : kind; // nothing to rank when scaling
+        Analysis score = ColorEngine.analyze(scores, errors, analysisKind);
+        List<Analysis> columns = new ArrayList<>();
+
+        if (showPercentiles) {
+            List<double[]> arrays = percentiles.stream().map(this::percentileArray).toList();
+            int width = arrays.getFirst().length;
+            for (int c = 0; c < width; c++) {
+                List<Double> column = new ArrayList<>();
+                for (double[] array : arrays) column.add(array[c]);
+                columns.add(ColorEngine.analyze(column, null, analysisKind)); // percentiles carry no error
+            }
         }
 
+        return new Comparison(score, columns, scaling, scores.getFirst(), kind);
+    }
+
+    private double[] percentileArray(PercentileSet p) {
+        return verbose ? p.toVerboseArray() : p.toDefaultArray();
+    }
+
+    // ------------------------------------------------------------------ counters table (--counters)
+
+    /** Every counter except the headline one already shown inline. Null when there is nothing to show. */
+    private Table buildCounterTable(BenchmarkGroup group, TableType tableType) {
+        List<BenchmarkVariantResult> variants = group.variants();
+
+        Map<String, List<GroupRole>> byName = new LinkedHashMap<>();
+        for (int i = 0; i < variants.size(); i++) {
+            if (variants.get(i).counters() == null) continue;
+            for (GroupRole c : variants.get(i).counters()) {
+                if (c.name().equals(HEADLINE_COUNTER)) continue;
+                byName.computeIfAbsent(c.name(), k -> new ArrayList<>(Collections.nCopies(variants.size(), null)))
+                        .set(i, c);
+            }
+        }
+        if (byName.isEmpty()) return null;
+
+        List<String> headers = new ArrayList<>(appendHeader(group.paramKeys()));
+        Map<String, Analysis> analyses = new HashMap<>();
+        Map<String, int[]> positions = new HashMap<>();
+
+        byName.forEach((name, perVariant) -> {
+            List<Double> scores = new ArrayList<>();
+            List<Double> errors = new ArrayList<>();
+            int[] pos = new int[perVariant.size()];
+
+            for (int i = 0; i < perVariant.size(); i++) {
+                GroupRole c = perVariant.get(i);
+                if (c == null) { pos[i] = -1; continue; }
+                pos[i] = scores.size();
+                scores.add(c.score());
+                errors.add(c.error());
+            }
+
+            GroupRole sample = perVariant.stream().filter(Objects::nonNull).findFirst().orElseThrow();
+            analyses.put(name, ColorEngine.analyze(scores, errors, sample.scoreUnit().kind()));
+            positions.put(name, pos);
+            headers.add(renderTheme.header().on(counterDisplayName(name) + " (" + sample.scoreUnit().raw() + ")"));
+        });
+
+        Table table = Clique.table(tableType).headers(headers);
+
+        for (int i = 0; i < variants.size(); i++) {
+            List<String> row = new ArrayList<>();
+            for (String key : group.paramKeys()) row.add(variants.get(i).params().getOrDefault(key, ""));
+
+            for (Map.Entry<String, List<GroupRole>> e : byName.entrySet()) {
+                GroupRole c = e.getValue().get(i);
+                if (c == null) { row.add(NO_RATIO); continue; }
+                int p = positions.get(e.getKey())[i];
+                row.add(formatCell(c.score(), analyses.get(e.getKey()).verdict(p)));
+            }
+            table.row(row);
+        }
         return table;
     }
 
-    private static Map<String, List<Double>> groupScoresByRole(Mode mode, BenchmarkGroup group, boolean verbose) {
-        Map<String, List<Double>> scoresByRole = new HashMap<>();
-        if (mode.higherIsBetter()) {
-            for (BenchmarkVariantResult variant: group.variants()) {
-                List<GroupRole> roles = variant.roles();
-                for (GroupRole role : roles) {
-                    String name = role.name();
-                    var scores = scoresByRole.computeIfAbsent(name, (s) -> new ArrayList<>());
-                    scores.add(role.score());
-                }
-            }
-        }else {
-            for (BenchmarkVariantResult variant: group.variants()) {
-                List<GroupRole> roles = variant.roles();
-                for (GroupRole role : roles) {
-                    double[] percentileScores = verbose ? role.percentiles().toVerboseArray() : role.percentiles().toDefaultArray();
-                    String name = role.name();
-                    var scores = scoresByRole.computeIfAbsent(name, (s) -> new ArrayList<>());
-                    for (double d : percentileScores) scores.add(d);
-                }
-            }
-        }
-
-        return scoresByRole;
+    private static String counterDisplayName(String name) {
+        return name.startsWith("·") ? name.substring(1) : name;
     }
 
-    private void appendPercentileCells(List<String> row, PercentileSet p ,Result result, List<Double> scores) {
-        double[] array = verbose ? p.toVerboseArray() : p.toDefaultArray();
-        for (double pv : array) row.add(formatCell(pv, verdict(pv, result, scores)));
-    }
-
-    // Same as appendPercentileCells but with no absolute-threshold coloring. Used for aggregate rows.
-    private void appendPercentileCellsAggregate(List<String> row, PercentileSet p) {
-        double[] array = verbose ? p.toVerboseArray() : p.toDefaultArray();
-        for (double pv : array) row.add(italicize(formatTo3dp(pv)));
-    }
-
+    // ------------------------------------------------------------------ formatting
 
     String buildFrame(String title, Table table) {
         return Clique.frame()
@@ -211,8 +424,36 @@ public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
                 .get();
     }
 
+    /** Decimal places chosen from the smallest score in the table so columns stay aligned and readable. */
+    private static int decimalsFor(List<BenchmarkVariantResult> variants) {
+        double min = Double.MAX_VALUE;
+        for (BenchmarkVariantResult v : variants) {
+            min = minPositive(min, v.score());
+            for (GroupRole r : v.roles()) min = minPositive(min, r.score());
+        }
+        if (min == Double.MAX_VALUE) return 3;
+        if (min >= 1000) return 1;
+        if (min >= 100) return 2;
+        if (min >= 1) return 3;
+        if (min >= 0.01) return 4;
+        return 6;
+    }
 
-    // Formatting helpers
+    private static double minPositive(double current, double value) {
+        double abs = Math.abs(value);
+        return Double.isFinite(abs) && abs > 0 ? Math.min(current, abs) : current;
+    }
+
+    static String num(double value, int dp) {
+        return String.format(Locale.ROOT, "%,." + dp + "f", value);
+    }
+
+    static String plainNum(double value) {
+        return value == Math.rint(value)
+                ? String.format(Locale.ROOT, "%,.0f", value)
+                : String.format(Locale.ROOT, "%,.2f", value);
+    }
+
     String formatTo3dp(double rawValue) {
         return String.format(Locale.ROOT, "%.3f", rawValue);
     }
@@ -221,31 +462,13 @@ public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
         return ColorEngine.applyMarkup(formatTo3dp(rawValue), verdict, renderTheme);
     }
 
-    Verdict verdict(double rawValue, Result result, List<Double> scores) {
-        return ColorEngine.verdict(rawValue, result, scores);
-    }
-
-    List<String> initHeaders(List<String> paramKeys, boolean showPercentiles, boolean isGroup) {
-        List<String> headers = new ArrayList<>(appendHeader(paramKeys));
-        if (isGroup) headers.add(renderTheme.header().on("Role"));
-        headers.add(renderTheme.header().on("Score"));
-        headers.add(renderTheme.header().on("Error"));
-
-        if (showPercentiles) headers.addAll(appendHeader(createPercentileHeaders(verbose)));
-
-        headers.add(renderTheme.header().on("Unit"));
-        return headers;
+    List<String> appendHeader(List<String> list) {
+        return list.stream().map(s -> renderTheme.header().on(Character.toString(s.charAt(0)).toUpperCase(Locale.ROOT) + s.substring(1))).toList();
     }
 
     static List<String> createPercentileHeaders(boolean verbose) {
-        List<String> percentileList;
-        if (verbose) percentileList = List.of("p00", "p50", "p90", "p95", "p99", "p99.9", "p99.99", "p99.999", "p99.9999", "max");
-        else percentileList = List.of("p99", "p99.9", "p99.99", "max");
-        return percentileList;
-    }
-
-    List<String> appendHeader(List<String> list) {
-       return list.stream().map(s -> renderTheme.header().on(Character.toString(s.charAt(0)).toUpperCase(Locale.ROOT) + s.substring(1))).toList();
+        if (verbose) return List.of("p00", "p50", "p90", "p95", "p99", "p99.9", "p99.99", "p99.999", "max");
+        return List.of("p50", "p99", "p99.9", "p99.99", "max");
     }
 
     static String dim(String s) {
@@ -256,8 +479,7 @@ public record ResultRenderer(boolean verbose, RenderTheme renderTheme) {
         return RenderTheme.DIM.italic().on(s);
     }
 
-    //Though for now this looks alright
     static String buildFooter() {
-       return Clique.divider(30).title("[blue]Generated with JMHPretty").get();
+        return Clique.divider(30).title("[blue]Generated with JMHPretty").get();
     }
 }

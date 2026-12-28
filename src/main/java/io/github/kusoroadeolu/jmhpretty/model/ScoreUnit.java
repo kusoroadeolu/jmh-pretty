@@ -16,12 +16,10 @@ public record ScoreUnit(Kind kind, String raw) {
         }
 
         String u = jmhUnit.trim().toLowerCase(Locale.ROOT);
+        if (u.startsWith("ops/")) return new ScoreUnit(Kind.THROUGHPUT, jmhUnit);
         if (u.endsWith("/op")) return new ScoreUnit(Kind.LATENCY, jmhUnit);
 
-        if (u.startsWith("ops/")) return new ScoreUnit(Kind.THROUGHPUT, jmhUnit);
-
-        throw new IllegalArgumentException("Unrecognized JMH scoreUnit shape: '" + jmhUnit + "'");
+        // Unknown shapes (profiler metrics, aux counters) must not crash parsing.
+        return new ScoreUnit(Kind.NONE, jmhUnit);
     }
-
-
 }
