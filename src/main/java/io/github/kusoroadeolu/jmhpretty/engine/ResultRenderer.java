@@ -569,17 +569,17 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                 .get();
     }
 
-    /** Decimal places chosen from the smallest score in the table so columns stay aligned and readable. */
+    /**
+     * Decimal places chosen from the smallest main score in the table so columns stay aligned and readable.
+     * Group roles and counters are left out: one that is almost zero would stretch every other number.
+     */
     private static int decimalsFor(List<BenchmarkVariantResult> variants, Ctx ctx) {
         double min = Double.MAX_VALUE;
-        for (BenchmarkVariantResult v : variants) {
-            min = minPositive(min, ctx.value(v));
-            for (GroupRole r : v.roles()) min = minPositive(min, ctx.value(r));
-        }
+        for (BenchmarkVariantResult v : variants) min = minPositive(min, ctx.value(v));
         if (min == Double.MAX_VALUE) return 3;
         if (min >= 1000) return 1;
         if (min >= 100) return 2;
-        if (min >= 1) return 3;
+        if (min >= 0.1) return 3;
         if (min >= 0.01) return 4;
         // Tiny scores, such as nanoseconds reported in s/op: keep four significant digits instead of printing 0.000000.
         return Math.min(15, 3 - (int) Math.floor(Math.log10(min)));

@@ -52,6 +52,15 @@ class MisleadingResultsTest {
     }
 
     @Test
+    void anAlmostZeroCounterDoesNotAddDecimalsToTheWholeTable() {
+        String output = render(parse(json(entry("thrpt", "X", 12.0298495, "1.8847746", "ops/us",
+                metric("consumer", 4.2529827, "ops/us"), metric("queueEmpty", 0.0005231, "ops/us")))), false);
+        assertTrue(output.contains("12.030 ± 1.885"), output);
+        assertTrue(output.contains(" 4.253 ± "), output);
+        assertTrue(output.contains(" 0.001 ± "), output);
+    }
+
+    @Test
     void titleStaysPlainWhenThereIsOnlyOneMode() {
         assertFalse(render(parse(json(entry("thrpt", "X", 100, "1", "ops/s"))), false).contains("thrpt"));
     }
