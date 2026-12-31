@@ -250,6 +250,12 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
                 (v, verdict) -> allocCell(counterOf(v, HEADLINE_COUNTER), verdict));
     }
 
+    /** "burst / Treiber". A method that lacks a param the others have gets just "burst". */
+    private String columnTitle(Ctx ctx, List<String> axisValues) {
+        String title = String.join(" / ", axisValues.stream().filter(s -> !s.isBlank()).toList());
+        return title.isEmpty() ? NO_VALUE : renderTheme.header().on(escape(ctx, title));
+    }
+
     private interface CellWriter {
         String write(BenchmarkVariantResult result, Verdict verdict);
     }
@@ -261,7 +267,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
         List<String> headers = new ArrayList<>(appendHeader(fixed));
         int firstNumericCol = headers.size();
-        for (List<String> column : columns) headers.add(renderTheme.header().on(escape(ctx, String.join(" / ", column))));
+        for (List<String> column : columns) headers.add(columnTitle(ctx, column));
         Table table = table(tableType, headers, firstNumericCol);
 
         List<String> previous = null;
@@ -522,19 +528,25 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
     // ------------------------------------------------------------------ counters table (--counters)
 
-    /** Every counter except the headline one already shown inline. Null when there is nothing to show. */
+    /**
+     * Every counter except the headline one already shown inline. Null when there is nothing to show.
+     * Results without counters are left out, and so are params that only those results have.
+     */
     private Table buildCounterTable(BenchmarkGroup group, TableType tableType) {
         // counter name -> unit, in first-seen order
         Map<String, String> units = new LinkedHashMap<>();
+        List<BenchmarkVariantResult> withCounters = new ArrayList<>();
         for (BenchmarkVariantResult v : group.variants()) {
             if (v.counters() == null) continue;
-            for (GroupRole c : v.counters()) {
-                if (!c.name().equals(HEADLINE_COUNTER)) units.putIfAbsent(c.name(), c.scoreUnit().raw());
-            }
+            List<GroupRole> shown = v.counters().stream().filter(c -> !c.name().equals(HEADLINE_COUNTER)).toList();
+            for (GroupRole c : shown) units.putIfAbsent(c.name(), c.scoreUnit().raw());
+            if (!shown.isEmpty()) withCounters.add(v);
         }
         if (units.isEmpty()) return null;
 
-        Ctx ctx = context(group, tableType);
+        List<String> usedKeys = group.paramKeys().stream()
+                .filter(k -> withCounters.stream().anyMatch(v -> !v.params().getOrDefault(k, "").isBlank())).toList();
+        Ctx ctx = context(new BenchmarkGroup(group.benchmarkName(), usedKeys, withCounters, group.fileKey()), tableType);
         Layout layout = ctx.layout();
 
         List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));

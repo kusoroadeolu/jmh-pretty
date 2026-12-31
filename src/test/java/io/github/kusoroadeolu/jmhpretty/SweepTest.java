@@ -107,6 +107,25 @@ class SweepTest {
     }
 
     @Test
+    void methodsWithoutTheParamOrCountersLeaveNoGaps() throws IOException {
+        for (int t : new int[]{1, 2}) {
+            String plain = entry("thrpt", t, "Treiber", 10, 0.1, 0);
+            String instrumented = entry("thrpt", t, "", 8, 0.1, 0)
+                    .replace("StackBenchmark.pool", "StackBenchmark.instrumentedPool")
+                    .replace("{\"Type\": \"\"}", "{}")
+                    .replace("\"primaryMetric\"", "\"secondaryMetrics\": {\"waits\": {\"score\": 5, \"scoreError\": 1, \"scoreUnit\": \"#\"}}, \"primaryMetric\"");
+            save("t" + t, plain, instrumented);
+        }
+        ParsedRun run = FileUtils.readAll(List.of(dir.toString()));
+        String output = new ResultRenderer(false, true, Set.of(), RenderTheme.DEFAULT).buildOutput(run, TableType.COMPACT, true);
+
+        assertRow(output, "Threads", "pool / Treiber", "instrumentedPool");
+        assertRow(output, "Method", "Threads", "waits (#)");
+        assertRow(output, "instrumentedPool", "1", "5.000");
+        assertFalse(output.contains("—"), output);
+    }
+
+    @Test
     void sampleModeStacksPercentilesUnlessOneIsPicked() throws IOException {
         for (int t : new int[]{1, 2}) {
             save("s" + t, entry("sample", t, "Rendezvous", 94, 1.2, 140), entry("sample", t, "TreiberWithBackoff", 80, 1.4, 151 * t));
