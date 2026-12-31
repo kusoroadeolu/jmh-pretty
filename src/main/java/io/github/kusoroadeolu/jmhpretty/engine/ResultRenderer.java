@@ -26,7 +26,10 @@ import java.util.function.Function;
  * </ul>
  */
 public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> compareBy, Percentile metric,
-                             RenderTheme renderTheme) {
+                             int countersPerTable, RenderTheme renderTheme) {
+
+    /** Put as many counters in a table as fit in {@link #MAX_COUNTERS_WIDTH}. */
+    public static final int AS_MANY_AS_FIT = 0;
 
     private static final String NO_VALUE = dim("—");
     private static final String AGGREGATE_ROLE_LABEL = "overall";
@@ -44,6 +47,10 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
     public ResultRenderer(boolean verbose, boolean showCounters, Set<String> compareBy, RenderTheme renderTheme) {
         this(verbose, showCounters, compareBy, null, renderTheme);
+    }
+
+    public ResultRenderer(boolean verbose, boolean showCounters, Set<String> compareBy, Percentile metric, RenderTheme renderTheme) {
+        this(verbose, showCounters, compareBy, metric, AS_MANY_AS_FIT, renderTheme);
     }
 
     /** Each block holds the results that share the same values for the fixed keys, and so can be compared. */
@@ -574,10 +581,19 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         units.forEach((name, unit) -> titles.put(name, unit.equals("#") ? name : name + " (" + unit + ")"));
 
         List<Table> tables = new ArrayList<>();
-        for (List<String> names : splitByWidth(withCounters, usedKeys, titles, decimals, tableType)) {
+        List<List<String>> parts = countersPerTable == AS_MANY_AS_FIT
+                ? splitByWidth(withCounters, usedKeys, titles, decimals, tableType)
+                : splitByCount(List.copyOf(titles.keySet()), countersPerTable);
+        for (List<String> names : parts) {
             tables.add(buildCounterTable(ctx, names, titles, decimals, tableType));
         }
         return tables;
+    }
+
+    private static List<List<String>> splitByCount(List<String> names, int size) {
+        List<List<String>> parts = new ArrayList<>();
+        for (int i = 0; i < names.size(); i += size) parts.add(names.subList(i, Math.min(names.size(), i + size)));
+        return parts;
     }
 
     /** Fills each table with as many counters as fit. Markdown is not split, because it scrolls instead of wrapping. */

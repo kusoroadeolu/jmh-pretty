@@ -51,6 +51,7 @@ public class JmhPrettyPrinter {
         private boolean verbose = false;
         private boolean showCounters = false;
         private boolean markdown = false;
+        private int countersPerTable = ResultRenderer.AS_MANY_AS_FIT;
         private final Set<String> compareBy = new LinkedHashSet<>();
         private Percentile metric;
         private RenderTheme renderTheme;
@@ -66,6 +67,13 @@ public class JmhPrettyPrinter {
         public Builder showCounters() {
             this.showCounters = true;
             return this;
+        }
+
+        /** Also print the counters, with this many in each table instead of as many as fit. */
+        public Builder countersPerTable(int count) {
+            if (count < 1) throw new IllegalArgumentException("A table needs at least one counter, got " + count);
+            this.countersPerTable = count;
+            return showCounters();
         }
 
         /** Print Markdown tables instead of colored terminal tables. */
@@ -93,7 +101,7 @@ public class JmhPrettyPrinter {
 
         public JmhPrettyPrinter build() {
             RenderTheme theme = renderTheme == null ? RenderTheme.DEFAULT : renderTheme;
-            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, metric, theme), markdown);
+            return new JmhPrettyPrinter(new ResultRenderer(verbose, showCounters, compareBy, metric, countersPerTable, theme), markdown);
         }
     }
 

@@ -19,6 +19,8 @@ public class Main {
             Options:
               -v, --verbose                 show every percentile (sample mode only)
               -c, --counters                also show profiler metrics and other counters
+                  --counters-per-table <n>  like --counters, with n counters in each table
+                                            (default: as many as fit in 100 characters)
                   --metric <percentile>     show one percentile, such as p99 (sample mode only)
                   --compare-by <a>[,<b>...] compare rows by these @Param names;
                                             "method" compares the methods of a class
@@ -31,6 +33,7 @@ public class Main {
 
         List<String> inputs = new ArrayList<>();
         Percentile metric = null;
+        int countersPerTable = 0;
         boolean verbose = false;
         boolean counters = false;
         boolean markdown = false;
@@ -46,6 +49,15 @@ public class Main {
                 case "--verbose", "-v" -> verbose = true;
                 case "--counters", "-c" -> counters = true;
                 case "--markdown", "-m" -> markdown = true;
+                case "--counters-per-table" -> {
+                    String value = ++i < args.length ? args[i] : "";
+                    try {
+                        countersPerTable = Integer.parseInt(value);
+                    } catch (NumberFormatException e) {
+                        countersPerTable = 0;
+                    }
+                    if (countersPerTable < 1) printErrorAndExit("--counters-per-table needs a whole number of 1 or more");
+                }
                 case "--metric" -> {
                     if (++i >= args.length) printErrorAndExit("--metric needs a percentile, such as p99");
                     try {
@@ -72,6 +84,7 @@ public class Main {
         JmhPrettyPrinter.Builder builder = JmhPrettyPrinter.builder();
         if (verbose) builder.verbose();
         if (counters) builder.showCounters();
+        if (countersPerTable > 0) builder.countersPerTable(countersPerTable);
         if (markdown) builder.markdown();
         if (metric != null) builder.metric(metric);
         if (!compareBy.isEmpty()) builder.compareBy(compareBy.toArray(String[]::new));

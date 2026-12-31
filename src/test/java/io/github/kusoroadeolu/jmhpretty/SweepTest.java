@@ -142,6 +142,13 @@ class SweepTest {
         for (int i = 1; i <= 7; i++) assertTrue(output.contains("aFairlyLongCounterName" + i), output);
         output.lines().forEach(l -> assertTrue(l.length() <= 100, l));
         assertFalse(renderer.buildOutput(run, TableType.MARKDOWN, false).contains(" of "));
+
+        String four = new ResultRenderer(false, true, Set.of(), null, 4, RenderTheme.DEFAULT).buildOutput(run, TableType.COMPACT, true);
+        assertTrue(four.contains("counters (2 of 2)"), four);
+        assertRow(four, "Type", "aFairlyLongCounterName5", "aFairlyLongCounterName6", "aFairlyLongCounterName7");
+
+        String all = new ResultRenderer(false, true, Set.of(), null, 50, RenderTheme.DEFAULT).buildOutput(run, TableType.COMPACT, true);
+        assertFalse(all.contains(" of "), all);
     }
 
     @Test
