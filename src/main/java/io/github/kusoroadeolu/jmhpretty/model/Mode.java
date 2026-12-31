@@ -1,10 +1,11 @@
 package io.github.kusoroadeolu.jmhpretty.model;
+
+/** JMH's "all" mode is not listed: its results are saved as one entry per mode below. */
 public enum Mode {
     THRPT,
     AVGT,
     SAMPLE,
-    SS,
-    ALL;
+    SS;
 
     public static Mode fromJmhCode(String code) {
         if (code == null) throw new IllegalArgumentException("Missing JMH mode field.");
@@ -13,7 +14,6 @@ public enum Mode {
             case "avgt" -> AVGT;
             case "sample" -> SAMPLE;
             case "ss" -> SS;
-            case "all" -> ALL;
             default -> throw new IllegalArgumentException(
                     "Unrecognized JMH mode: '%s'".formatted(code));
         };
@@ -24,8 +24,8 @@ public enum Mode {
         return this == THRPT;
     }
 
-    /** Percentile columns are only meaningful for sample/all — never shown for thrpt/avgt/ss. */
+    /** Percentile columns are only meaningful for sample — never shown for thrpt/avgt/ss. */
     public boolean showsPercentiles() {
-        return this == SAMPLE || this == ALL;
+        return this == SAMPLE;
     }
 }

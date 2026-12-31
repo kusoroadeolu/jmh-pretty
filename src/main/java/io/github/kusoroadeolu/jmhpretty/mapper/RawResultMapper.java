@@ -27,6 +27,7 @@ public final class RawResultMapper {
     private static final String MODE = "mode";
     private static final String BENCHMARK = "benchmark";
     private static final String PARAMS = "params";
+    private static final String THREADS = "threads";
     private static final String PRIMARY_METRIC = "primaryMetric";
     private static final String SCORE = "score";
     private static final String SCORE_ERROR = "scoreError";
@@ -35,7 +36,23 @@ public final class RawResultMapper {
     private static final String SECONDARY_METRICS = "secondaryMetrics";
     private static final String JFR = "jfr";
     private static final String NaN = "NaN";
-    private static final Pattern DUMP_PATTERN = Pattern.compile("p\\d+\\.\\d+");
+    /** Percentiles JMH repeats as secondary metrics: "p0.50", "read:p0.50" (1.37) or "read\u00b7p0.50" (1.36 and older). */
+    private static final Pattern PERCENTILE_DUMP = Pattern.compile("(?:.*[:\\u00b7])?p\\d+\\.\\d+");
+    private static final String LEGACY_PROFILER_PREFIX = "\u00b7";
+
+    /** Scores are only comparable when all three match, so these decide which results share a table. */
+    private record GroupKey(String benchmarkName, Mode mode, String scoreUnit) {}
+
+    /** JMH field -> the name to show for it. Only settings that affect how far a score can be trusted. */
+    private static final Map<String, String> SETTINGS = new LinkedHashMap<>();
+    static {
+        SETTINGS.put("forks", "forks");
+        SETTINGS.put("warmupIterations", "warmup iterations");
+        SETTINGS.put("warmupTime", "warmup time");
+        SETTINGS.put("measurementIterations", "measurement iterations");
+        SETTINGS.put("measurementTime", "measurement time");
+        SETTINGS.put("jdkVersion", "JDK version");
+    }
 
     private RawResultMapper() {}
 
@@ -46,8 +63,8 @@ public final class RawResultMapper {
         }
         JsonArray entries = root.getAsJsonArray();
 
-        SequencedMap<String, List<String>> paramKeysByBenchmark = new LinkedHashMap<>();
-        SequencedMap<String, List<BenchmarkVariantResult>> variantsByBenchmark = new LinkedHashMap<>();
+        SequencedMap<GroupKey, List<String>> paramKeysByGroup = new LinkedHashMap<>();
+        SequencedMap<GroupKey, List<BenchmarkVariantResult>> variantsByGroup = new LinkedHashMap<>();
 
         for (JsonElement elem : entries) {
             JsonObject obj = elem.getAsJsonObject();
@@ -55,14 +72,6 @@ public final class RawResultMapper {
             Mode mode = Mode.fromJmhCode(requiredString(obj, MODE));
 
             Map<String, String> params = parseParams(obj.getAsJsonObject(PARAMS));
-            paramKeysByBenchmark.computeIfAbsent(benchmarkName, k -> new ArrayList<>());
-
-            for (String key : params.keySet()) {
-                List<String> existing = paramKeysByBenchmark.get(benchmarkName);
-                if (!existing.contains(key)) {
-                    existing.add(key);
-                }
-            }
 
             JsonObject primary = obj.getAsJsonObject(PRIMARY_METRIC);
 
@@ -84,22 +93,31 @@ public final class RawResultMapper {
             }
 
             BenchmarkVariantResult variant = new BenchmarkVariantResult(
-                    params, mode, score, error, scoreUnit, percentiles, roles, counters
+                    params, mode, optionalInt(obj, THREADS, 1), parseSettings(obj), score, error, scoreUnit, percentiles, roles, counters
             );
 
-            variantsByBenchmark.computeIfAbsent(benchmarkName, k -> new ArrayList<>())
-                    .add(variant);
+            GroupKey groupKey = new GroupKey(benchmarkName, mode, scoreUnit.raw());
+            variantsByGroup.computeIfAbsent(groupKey, k -> new ArrayList<>()).add(variant);
+
+            List<String> paramKeys = paramKeysByGroup.computeIfAbsent(groupKey, k -> new ArrayList<>());
+            for (String key : params.keySet()) {
+                if (!paramKeys.contains(key)) paramKeys.add(key);
+            }
         }
 
         List<BenchmarkGroup> groups = new ArrayList<>();
-        for (String benchmarkName : variantsByBenchmark.keySet()) {
-            groups.add(new BenchmarkGroup(
-                    benchmarkName,
-                    paramKeysByBenchmark.get(benchmarkName),
-                    variantsByBenchmark.get(benchmarkName)
-            ));
-        }
+        variantsByGroup.forEach((key, variants) ->
+                groups.add(new BenchmarkGroup(key.benchmarkName(), paramKeysByGroup.get(key), variants)));
         return new ParsedRun(groups);
+    }
+
+    private static Map<String, String> parseSettings(JsonObject obj) {
+        Map<String, String> out = new LinkedHashMap<>();
+        SETTINGS.forEach((field, name) -> {
+            JsonElement el = obj.get(field);
+            if (el != null && !el.isJsonNull()) out.put(name, el.getAsString());
+        });
+        return out;
     }
 
     private static Map<String, String> parseParams(JsonObject paramsObj) {
@@ -113,8 +131,12 @@ public final class RawResultMapper {
     }
 
     private static boolean isRedundantPercentileDump(String key) {
-        if (key.contains(":p")) return true;
-        return DUMP_PATTERN.matcher(key).matches();
+        return PERCENTILE_DUMP.matcher(key).matches();
+    }
+
+    /** JMH 1.37 renamed profiler metrics from "\u00b7gc.alloc.rate" to "gc.alloc.rate"; use the new form for both. */
+    private static String metricName(String key) {
+        return key.startsWith(LEGACY_PROFILER_PREFIX) ? key.substring(LEGACY_PROFILER_PREFIX.length()) : key;
     }
 
     private static boolean isJfr(String key) {
@@ -134,7 +156,7 @@ public final class RawResultMapper {
             Double error = optionalDouble(obj, SCORE_ERROR);
             ScoreUnit unit = ScoreUnit.parse(requiredString(obj, SCORE_UNIT));
             PercentileSet percentiles = parsePercentiles(obj.getAsJsonObject(SCORE_PERCENTILES), score);
-            out.add(new GroupRole(name, score, error, unit, percentiles));
+            out.add(new GroupRole(metricName(name), score, error, unit, percentiles));
         }
         return out;
     }
@@ -171,6 +193,11 @@ public final class RawResultMapper {
         JsonElement el = obj.get(field);
         if (el == null || el.isJsonNull()) throw new IllegalArgumentException("Missing required field '" + field + "' in JMH JSON entry.");
         return el.getAsDouble();
+    }
+
+    private static int optionalInt(JsonObject obj, String field, int fallback) {
+        JsonElement el = obj.get(field);
+        return el == null || el.isJsonNull() ? fallback : el.getAsInt();
     }
 
     private static Double optionalDouble(JsonObject obj, String field) {

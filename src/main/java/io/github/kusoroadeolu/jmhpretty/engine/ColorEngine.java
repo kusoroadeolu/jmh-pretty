@@ -14,27 +14,28 @@ public final class ColorEngine {
         BEST,     // best score, and clearly distinguishable from at least one other
         TIED,     // interval overlaps the best one: can't tell them apart
         WORST,    // clearly worse than best, and in the worst tier
-        NEUTRAL
+        NEUTRAL   // in between, or not ranked because JMH reported no error for it or for the best score
     }
 
-    public record Analysis(List<Verdict> verdicts, List<Double> ratios) {
+    public record Analysis(List<Verdict> verdicts) {
         public Verdict verdict(int index) {
             return verdicts.get(index);
         }
-
-        public Double ratio(int index) {
-            return ratios.get(index);
-        }
     }
 
+    /** Percentiles carry no error, so a gap smaller than this share of the lower value counts as a tie. */
+    private static final double TIE_WITHOUT_ERRORS = 0.10;
 
+    /**
+     * @param errors one entry per score, where a null or non-finite entry means JMH could not measure the error
+     *               (too few iterations). Pass a null list for values that never carry one, such as percentiles.
+     */
     public static Analysis analyze(List<Double> scores, List<Double> errors, ScoreUnit.Kind kind) {
         int n = scores.size();
         Verdict[] verdicts = new Verdict[n];
-        Double[] ratios = new Double[n];
         Arrays.fill(verdicts, Verdict.NEUTRAL);
 
-        if (n < 2 || kind == ScoreUnit.Kind.NONE) return wrap(verdicts, ratios);
+        if (n < 2 || kind == ScoreUnit.Kind.NONE) return wrap(verdicts);
 
         boolean higherIsBetter = kind == ScoreUnit.Kind.THROUGHPUT;
 
@@ -44,9 +45,9 @@ public final class ColorEngine {
             if (!Double.isFinite(v)) continue;
             if (best == -1 || (higherIsBetter ? v > scores.get(best) : v < scores.get(best))) best = i;
         }
-        if (best == -1) return wrap(verdicts, ratios);
+        if (best == -1) return wrap(verdicts);
 
-        double bestScore = scores.get(best);
+        boolean bestIsKnown = errorKnown(errors, best);
         boolean[] tiedWithBest = new boolean[n];
         int worst = -1;
 
@@ -54,7 +55,7 @@ public final class ColorEngine {
             double v = scores.get(i);
             if (!Double.isFinite(v)) continue;
 
-            if (v > 0 && bestScore > 0) ratios[i] = higherIsBetter ? bestScore / v : v / bestScore;
+            if (!bestIsKnown || !errorKnown(errors, i)) continue;
 
             tiedWithBest[i] = overlaps(scores, errors, best, i);
             if (!tiedWithBest[i] && (worst == -1 || (higherIsBetter ? v < scores.get(worst) : v > scores.get(worst)))) {
@@ -63,32 +64,37 @@ public final class ColorEngine {
         }
 
         if (worst == -1) {
-            for (int i = 0; i < n; i++) if (Double.isFinite(scores.get(i))) verdicts[i] = Verdict.TIED;
-            return wrap(verdicts, ratios);
+            int tied = 0;
+            for (boolean t : tiedWithBest) if (t) tied++;
+            // One row on its own is not a tie: the others have no known error.
+            for (int i = 0; i < n; i++) if (tied > 1 && tiedWithBest[i]) verdicts[i] = Verdict.TIED;
+            return wrap(verdicts);
         }
 
         for (int i = 0; i < n; i++) {
-            if (!Double.isFinite(scores.get(i))) continue;
+            if (!Double.isFinite(scores.get(i)) || !bestIsKnown || !errorKnown(errors, i)) continue;
             if (i == best) verdicts[i] = Verdict.BEST;
             else if (tiedWithBest[i]) verdicts[i] = Verdict.TIED;
             else if (overlaps(scores, errors, worst, i)) verdicts[i] = Verdict.WORST;
         }
 
-        return wrap(verdicts, ratios);
+        return wrap(verdicts);
     }
 
     private static boolean overlaps(List<Double> scores, List<Double> errors, int a, int b) {
-        return Math.abs(scores.get(a) - scores.get(b)) <= error(errors, a) + error(errors, b);
+        double gap = Math.abs(scores.get(a) - scores.get(b));
+        if (errors == null) return gap < TIE_WITHOUT_ERRORS * Math.min(Math.abs(scores.get(a)), Math.abs(scores.get(b))) || gap == 0;
+        return gap <= errors.get(a) + errors.get(b);
     }
 
-    private static double error(List<Double> errors, int i) {
-        if (errors == null) return 0;
+    private static boolean errorKnown(List<Double> errors, int i) {
+        if (errors == null) return true;
         Double e = errors.get(i);
-        return e == null || !Double.isFinite(e) ? 0 : e;
+        return e != null && Double.isFinite(e);
     }
 
-    private static Analysis wrap(Verdict[] verdicts, Double[] ratios) {
-        return new Analysis(Arrays.asList(verdicts), Arrays.asList(ratios));
+    private static Analysis wrap(Verdict[] verdicts) {
+        return new Analysis(Arrays.asList(verdicts));
     }
 
     public static String applyMarkup(String cellText, Verdict verdict, RenderTheme renderTheme) {
