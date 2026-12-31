@@ -120,9 +120,28 @@ class SweepTest {
         String output = new ResultRenderer(false, true, Set.of(), RenderTheme.DEFAULT).buildOutput(run, TableType.COMPACT, true);
 
         assertRow(output, "Threads", "pool / Treiber", "instrumentedPool");
-        assertRow(output, "Method", "Threads", "waits (#)");
+        assertRow(output, "Method", "Threads", "waits");
         assertRow(output, "instrumentedPool", "1", "5");
         assertFalse(output.contains("—"), output);
+    }
+
+    @Test
+    void wideCounterTablesAreSplitInsteadOfWrapping() throws IOException {
+        StringBuilder counters = new StringBuilder();
+        for (int i = 1; i <= 7; i++) {
+            counters.append(i == 1 ? "" : ",").append("\"aFairlyLongCounterName").append(i).append("\": {\"score\": 1234567, \"scoreUnit\": \"#\"}");
+        }
+        save("wide", entry("thrpt", 1, "Treiber", 10, 0.1, 0)
+                .replace("\"primaryMetric\"", "\"secondaryMetrics\": {" + counters + "}, \"primaryMetric\""));
+
+        ParsedRun run = FileUtils.readAll(List.of(dir.toString()));
+        ResultRenderer renderer = new ResultRenderer(false, true, Set.of(), RenderTheme.DEFAULT);
+        String output = renderer.buildOutput(run, TableType.COMPACT, true);
+
+        assertTrue(output.contains("counters (1 of 3)") && output.contains("counters (3 of 3)"), output);
+        for (int i = 1; i <= 7; i++) assertTrue(output.contains("aFairlyLongCounterName" + i), output);
+        output.lines().forEach(l -> assertTrue(l.length() <= 100, l));
+        assertFalse(renderer.buildOutput(run, TableType.MARKDOWN, false).contains(" of "));
     }
 
     @Test

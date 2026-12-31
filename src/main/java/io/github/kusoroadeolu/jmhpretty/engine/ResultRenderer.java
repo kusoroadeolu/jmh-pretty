@@ -34,6 +34,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
     private static final String BEST_MARK = "*";
     private static final String TIE_MARK = "≈";
     private static final int MAX_GRID_COLUMNS = 4; // more would not fit in most terminals
+    private static final int MAX_COUNTERS_WIDTH = 100; // Java can't ask how wide the terminal is
+    private static final int FRAME_WIDTH = 6;          // borders and padding
     private static final String FOOTER = buildFooter();
 
     public ResultRenderer {
@@ -100,8 +102,11 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             }
 
             if (showCounters) {
-                Table counters = buildCounterTable(group, tableType);
-                if (counters != null) append(sb, title + " counters", counters, tableType, appendFrame);
+                List<Table> parts = buildCounterTables(group, tableType);
+                for (int i = 0; i < parts.size(); i++) {
+                    String part = parts.size() == 1 ? "" : " (" + (i + 1) + " of " + parts.size() + ")";
+                    append(sb, title + " counters" + part, parts.get(i), tableType, appendFrame);
+                }
             }
         }
 
@@ -536,10 +541,11 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
     // ------------------------------------------------------------------ counters table (--counters)
 
     /**
-     * Every counter except the headline one already shown inline. Null when there is nothing to show.
+     * Every counter except the headline one already shown inline. Empty when there is nothing to show.
      * Results without counters are left out, and so are params that only those results have.
+     * Too many counters for one line are spread over several tables, since a wrapped table is unreadable.
      */
-    private Table buildCounterTable(BenchmarkGroup group, TableType tableType) {
+    private List<Table> buildCounterTables(BenchmarkGroup group, TableType tableType) {
         // counter name -> unit, in first-seen order
         Map<String, String> units = new LinkedHashMap<>();
         List<BenchmarkVariantResult> withCounters = new ArrayList<>();
@@ -549,18 +555,11 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             for (GroupRole c : shown) units.putIfAbsent(c.name(), c.scoreUnit().raw());
             if (!shown.isEmpty()) withCounters.add(v);
         }
-        if (units.isEmpty()) return null;
+        if (units.isEmpty()) return List.of();
 
         List<String> usedKeys = group.paramKeys().stream()
                 .filter(k -> withCounters.stream().anyMatch(v -> !v.params().getOrDefault(k, "").isBlank())).toList();
         Ctx ctx = context(new BenchmarkGroup(group.benchmarkName(), usedKeys, withCounters, group.fileKey(), group.ranked()), tableType);
-        Layout layout = ctx.layout();
-
-        List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
-        headers.addAll(appendHeader(layout.axisKeys()));
-        units.forEach((name, unit) -> headers.add(renderTheme.header().on(name + " (" + unit + ")")));
-
-        Table table = table(tableType, headers, layout.fixedKeys().size() + layout.axisKeys().size());
 
         // Most counters are counts, which read better without decimals.
         Map<String, Integer> decimals = new HashMap<>();
@@ -570,20 +569,68 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             decimals.put(name, whole ? 0 : 3);
         }
 
+        // "#" only says that it is a count, which the numbers already show.
+        Map<String, String> titles = new LinkedHashMap<>();
+        units.forEach((name, unit) -> titles.put(name, unit.equals("#") ? name : name + " (" + unit + ")"));
+
+        List<Table> tables = new ArrayList<>();
+        for (List<String> names : splitByWidth(withCounters, usedKeys, titles, decimals, tableType)) {
+            tables.add(buildCounterTable(ctx, names, titles, decimals, tableType));
+        }
+        return tables;
+    }
+
+    /** Fills each table with as many counters as fit. Markdown is not split, because it scrolls instead of wrapping. */
+    private static List<List<String>> splitByWidth(List<BenchmarkVariantResult> results, List<String> paramKeys,
+                                                   Map<String, String> titles, Map<String, Integer> decimals, TableType tableType) {
+        if (tableType == TableType.MARKDOWN) return List.of(List.copyOf(titles.keySet()));
+
+        int paramsWidth = FRAME_WIDTH;
+        for (String k : paramKeys) {
+            int widest = results.stream().mapToInt(v -> v.params().getOrDefault(k, "").length()).max().orElse(0);
+            paramsWidth += Math.max(k.length(), widest) + 1;
+        }
+
+        List<List<String>> parts = new ArrayList<>();
+        int width = 0;
+        for (String name : titles.keySet()) {
+            int widest = results.stream().map(v -> counterOf(v, name)).filter(Objects::nonNull)
+                    .mapToInt(c -> num(c.score(), decimals.get(name)).length()).max().orElse(0);
+            int column = Math.max(titles.get(name).length(), widest) + 1;
+
+            if (parts.isEmpty() || width + column > MAX_COUNTERS_WIDTH) {
+                parts.add(new ArrayList<>());
+                width = paramsWidth;
+            }
+            parts.getLast().add(name);
+            width += column;
+        }
+        return parts;
+    }
+
+    private Table buildCounterTable(Ctx ctx, List<String> names, Map<String, String> titles,
+                                    Map<String, Integer> decimals, TableType tableType) {
+        Layout layout = ctx.layout();
+        List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
+        headers.addAll(appendHeader(layout.axisKeys()));
+        int firstNumericCol = headers.size();
+        for (String name : names) headers.add(renderTheme.header().on(titles.get(name)));
+        Table table = table(tableType, headers, firstNumericCol);
+
         boolean firstBlock = true;
         for (List<BenchmarkVariantResult> block : layout.blocks()) {
             if (!firstBlock) table.row(blankRow(headers.size()));
             firstBlock = false;
 
             Map<String, Analysis> analyses = new HashMap<>();
-            for (String name : units.keySet()) analyses.put(name, counterAnalysis(ctx, block, name));
+            for (String name : names) analyses.put(name, counterAnalysis(ctx, block, name));
 
             for (int i = 0; i < block.size(); i++) {
                 BenchmarkVariantResult v = block.get(i);
                 List<String> row = new ArrayList<>();
                 addParamCells(row, ctx, v, layout.scaling() || i == 0, true, false);
 
-                for (String name : units.keySet()) {
+                for (String name : names) {
                     GroupRole c = counterOf(v, name);
                     row.add(c == null ? NO_VALUE
                             : ColorEngine.applyMarkup(num(c.score(), decimals.get(name)), analyses.get(name).verdict(i), renderTheme));
