@@ -25,7 +25,9 @@ class MethodComparisonTest {
         assertEquals(List.of("b.Plain", "b.Other.x"), names(merged));
 
         String output = render(run, Set.of());
-        assertTrue(output.contains("* 10.000") && output.contains("50.000"), output);
+        assertTrue(output.contains(" 10.000") && output.contains(" 50.000"), output);
+        assertFalse(output.contains("* 10.000"), "methods should not be ranked unless asked:\n" + output);
+        assertTrue(render(run, Set.of("method")).contains("* 10.000"), output);
         assertTrue(output.contains("Method"), output);
     }
 

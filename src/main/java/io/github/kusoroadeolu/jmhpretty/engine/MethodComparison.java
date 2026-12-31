@@ -13,6 +13,7 @@ import java.util.*;
  * <p>
  * This happens when the user asks for it with {@code --compare-by method}, or on its own when each method has a
  * single result per thread count, because its own table would have nothing to compare.
+ * In that second case the methods are not ranked, because they can be different workloads, such as burst and pool.
  */
 public final class MethodComparison {
 
@@ -38,7 +39,7 @@ public final class MethodComparison {
             List<BenchmarkGroup> methods = byClass.get(key);
 
             if (!canMerge(methods, requested)) out.add(group);
-            else if (merged.add(key)) out.add(merge(key.className(), methods));
+            else if (merged.add(key)) out.add(merge(key.className(), methods, requested));
         }
         return new ParsedRun(out);
     }
@@ -58,7 +59,7 @@ public final class MethodComparison {
         return method.variants().stream().allMatch(v -> threads.add(v.threads()));
     }
 
-    private static BenchmarkGroup merge(String className, List<BenchmarkGroup> methods) {
+    private static BenchmarkGroup merge(String className, List<BenchmarkGroup> methods, boolean ranked) {
         Set<String> paramKeys = new LinkedHashSet<>();
         paramKeys.add(METHOD_KEY);
         List<BenchmarkVariantResult> variants = new ArrayList<>();
@@ -74,7 +75,7 @@ public final class MethodComparison {
                 variants.add(v.withParams(params));
             }
         }
-        return new BenchmarkGroup(className, List.copyOf(paramKeys), variants);
+        return new BenchmarkGroup(className, List.copyOf(paramKeys), variants, null, ranked);
     }
 
     private static ClassKey classKey(BenchmarkGroup group) {

@@ -121,7 +121,7 @@ class SweepTest {
 
         assertRow(output, "Threads", "pool / Treiber", "instrumentedPool");
         assertRow(output, "Method", "Threads", "waits (#)");
-        assertRow(output, "instrumentedPool", "1", "5.000");
+        assertRow(output, "instrumentedPool", "1", "5");
         assertFalse(output.contains("—"), output);
     }
 

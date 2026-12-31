@@ -50,7 +50,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
     }
 
     /** What the score cells of one table hold: JMH's score, or a single percentile when one is picked. */
-    private record Ctx(Layout layout, boolean showAlloc, Percentile metric, boolean showPercentiles, int dp, boolean markdown) {
+    private record Ctx(Layout layout, boolean ranked, boolean showAlloc, Percentile metric, boolean showPercentiles, int dp, boolean markdown) {
         double value(double score, PercentileSet percentiles) {
             return metric == null ? score : metric.of(percentiles);
         }
@@ -72,7 +72,13 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         ParsedRun run = MethodComparison.apply(withShortNames(parsedRun), compareBy);
         StringBuilder sb = new StringBuilder();
 
-        sb.append(legend(tableType)).append(System.lineSeparator()).append(System.lineSeparator());
+        if (run.groups().stream().anyMatch(BenchmarkGroup::ranked)) sb.append(legend(tableType)).append(System.lineSeparator());
+        if (!run.groups().stream().allMatch(BenchmarkGroup::ranked)) {
+            if (!sb.isEmpty() && tableType == TableType.MARKDOWN) sb.append(System.lineSeparator()); // a new paragraph
+            sb.append(renderTheme.legend().on("Methods that share a table are not ranked. Use --compare-by method to rank them."))
+                    .append(System.lineSeparator());
+        }
+        sb.append(System.lineSeparator());
 
         Map<String, Integer> tablesPerBenchmark = new HashMap<>();
         for (BenchmarkGroup group : run.groups()) tablesPerBenchmark.merge(group.benchmarkName(), 1, Integer::sum);
@@ -130,7 +136,7 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             String owner = beforeLastDot(g.benchmarkName());
             String simple = afterLastDot(owner);
             if (owner.isEmpty() || fullNames.get(simple).size() > 1) return g;
-            return new BenchmarkGroup(simple + "." + afterLastDot(g.benchmarkName()), g.paramKeys(), g.variants(), g.fileKey());
+            return new BenchmarkGroup(simple + "." + afterLastDot(g.benchmarkName()), g.paramKeys(), g.variants(), g.fileKey(), g.ranked());
         }).toList());
     }
 
@@ -153,8 +159,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         boolean hasPercentiles = all.getFirst().mode().showsPercentiles();
         Percentile picked = hasPercentiles ? metric : null;
         boolean showAlloc = all.stream().anyMatch(v -> counterOf(v, HEADLINE_COUNTER) != null);
-        Ctx ctx = new Ctx(layout(group), showAlloc, picked, hasPercentiles && picked == null, 0, tableType == TableType.MARKDOWN);
-        return new Ctx(ctx.layout(), showAlloc, picked, ctx.showPercentiles(), decimalsFor(all, ctx), ctx.markdown());
+        Ctx ctx = new Ctx(layout(group), group.ranked(), showAlloc, picked, hasPercentiles && picked == null, 0, tableType == TableType.MARKDOWN);
+        return new Ctx(ctx.layout(), group.ranked(), showAlloc, picked, ctx.showPercentiles(), decimalsFor(all, ctx), ctx.markdown());
     }
 
     private Layout layout(BenchmarkGroup group) {
@@ -280,7 +286,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
             for (int k = 0; k < values.size(); k++) {
                 // A repeated value is left blank, so the param that changes stands out.
                 changed |= previous != null && !values.get(k).equals(previous.get(k));
-                row.add(changed ? escape(ctx, values.get(k)) : "");
+                // Blank means "same as above", so a param that a method lacks needs its own sign.
+                row.add(!changed ? "" : values.get(k).isBlank() ? NO_VALUE : escape(ctx, values.get(k)));
             }
             previous = values;
 
@@ -521,9 +528,9 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         return ColorEngine.analyze(scores, errors, rankedKind(ctx, kind));
     }
 
-    /** Without a comparison axis the rows differ in scale only, so there is nothing to rank. */
+    /** Without a comparison axis the rows differ in scale only, so there is nothing to rank either. */
     private static ScoreUnit.Kind rankedKind(Ctx ctx, ScoreUnit.Kind kind) {
-        return ctx.layout().scaling() ? ScoreUnit.Kind.NONE : kind;
+        return ctx.layout().scaling() || !ctx.ranked() ? ScoreUnit.Kind.NONE : kind;
     }
 
     // ------------------------------------------------------------------ counters table (--counters)
@@ -546,14 +553,22 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
         List<String> usedKeys = group.paramKeys().stream()
                 .filter(k -> withCounters.stream().anyMatch(v -> !v.params().getOrDefault(k, "").isBlank())).toList();
-        Ctx ctx = context(new BenchmarkGroup(group.benchmarkName(), usedKeys, withCounters, group.fileKey()), tableType);
+        Ctx ctx = context(new BenchmarkGroup(group.benchmarkName(), usedKeys, withCounters, group.fileKey(), group.ranked()), tableType);
         Layout layout = ctx.layout();
 
         List<String> headers = new ArrayList<>(appendHeader(layout.fixedKeys()));
         headers.addAll(appendHeader(layout.axisKeys()));
         units.forEach((name, unit) -> headers.add(renderTheme.header().on(name + " (" + unit + ")")));
 
-        Table table = Clique.table(tableType).headers(headers);
+        Table table = table(tableType, headers, layout.fixedKeys().size() + layout.axisKeys().size());
+
+        // Most counters are counts, which read better without decimals.
+        Map<String, Integer> decimals = new HashMap<>();
+        for (String name : units.keySet()) {
+            boolean whole = withCounters.stream().map(v -> counterOf(v, name)).filter(Objects::nonNull)
+                    .allMatch(c -> c.score() == Math.rint(c.score()));
+            decimals.put(name, whole ? 0 : 3);
+        }
 
         boolean firstBlock = true;
         for (List<BenchmarkVariantResult> block : layout.blocks()) {
@@ -570,7 +585,8 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
 
                 for (String name : units.keySet()) {
                     GroupRole c = counterOf(v, name);
-                    row.add(c == null ? NO_VALUE : formatCell(c.score(), analyses.get(name).verdict(i)));
+                    row.add(c == null ? NO_VALUE
+                            : ColorEngine.applyMarkup(num(c.score(), decimals.get(name)), analyses.get(name).verdict(i), renderTheme));
                 }
                 table.row(row);
             }
@@ -616,14 +632,6 @@ public record ResultRenderer(boolean verbose, boolean showCounters, Set<String> 
         return value == Math.rint(value)
                 ? String.format(Locale.ROOT, "%,.0f", value)
                 : String.format(Locale.ROOT, "%,.2f", value);
-    }
-
-    String formatTo3dp(double rawValue) {
-        return String.format(Locale.ROOT, "%.3f", rawValue);
-    }
-
-    String formatCell(double rawValue, Verdict verdict) {
-        return ColorEngine.applyMarkup(formatTo3dp(rawValue), verdict, renderTheme);
     }
 
     List<String> appendHeader(List<String> list) {

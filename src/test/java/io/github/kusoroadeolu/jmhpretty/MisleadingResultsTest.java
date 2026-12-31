@@ -150,10 +150,10 @@ class MisleadingResultsTest {
         try {
             String output = render(run, true);
             String counters = output.substring(output.indexOf("A counters"));
-            assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("10.000")), counters);
-            assertTrue(counters.contains(RenderTheme.DEFAULT.worst().on("20.000")), counters);
-            assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("1000.000")), counters);
-            assertTrue(counters.contains(RenderTheme.DEFAULT.worst().on("2000.000")), counters);
+            assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("10")), counters);
+            assertTrue(counters.contains(RenderTheme.DEFAULT.worst().on("20")), counters);
+            assertTrue(counters.contains(RenderTheme.DEFAULT.best().on("1,000")), counters);
+            assertTrue(counters.contains(RenderTheme.DEFAULT.worst().on("2,000")), counters);
         } finally {
             Clique.disableCliqueColors();
         }

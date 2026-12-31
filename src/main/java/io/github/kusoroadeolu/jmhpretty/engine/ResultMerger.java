@@ -55,7 +55,7 @@ public final class ResultMerger {
                 if (fileKey != null) params.put(fileKey, e.file());
                 variants.add(e.result().withParams(params));
             }
-            groups.add(new BenchmarkGroup(key.benchmarkName(), keys, variants, fileKey));
+            groups.add(new BenchmarkGroup(key.benchmarkName(), keys, variants, fileKey, true));
         });
         return new ParsedRun(groups);
     }
